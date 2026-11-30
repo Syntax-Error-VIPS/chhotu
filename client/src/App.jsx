@@ -94,6 +94,30 @@ const TRANSLATIONS = {
 };
 
 export default function App() {
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [authMode, setAuthMode] = useState('login'); // 'login' or 'signup'
+  const [registeredUsers, setRegisteredUsers] = useState([
+    {
+      name: "Ramesh Kumar",
+      shopName: "Ramesh Kirana Store",
+      email: "ramesh@kirana.com",
+      phone: "9876543210",
+      password: "password123",
+      gstin: "07AAAAA0000A1Z5"
+    }
+  ]);
+  const [loginInput, setLoginInput] = useState({ identifier: '', password: '' });
+  const [signupInput, setSignupInput] = useState({
+    name: '',
+    shopName: '',
+    email: '',
+    phone: '',
+    password: '',
+    gstin: ''
+  });
+  const [authError, setAuthError] = useState('');
+  const [currentUser, setCurrentUser] = useState(null);
+
   const [activeTab, setActiveTab] = useState('home');
   const [demoState, setDemoState] = useState('normal');
   const [errorMsg, setErrorMsg] = useState(null);
@@ -440,6 +464,222 @@ export default function App() {
     }
   };
 
+  const handleSignup = (e) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!signupInput.name || !signupInput.shopName || !signupInput.phone || !signupInput.email || !signupInput.password) {
+      setAuthError('Please fill in all mandatory fields.');
+      return;
+    }
+
+    // Check pre-registered phone or mail
+    const existing = registeredUsers.find(
+      u => u.phone === signupInput.phone || u.email.toLowerCase() === signupInput.email.toLowerCase()
+    );
+
+    if (existing) {
+      setAuthError('You already have an account! Please log in instead.');
+      setAuthMode('login');
+      return;
+    }
+
+    const newUser = { ...signupInput };
+    setRegisteredUsers([...registeredUsers, newUser]);
+    setCurrentUser(newUser);
+    setIsLoggedIn(true);
+    setSuccessMsg(`Welcome to ${newUser.shopName}! Account created successfully.`);
+  };
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const identifier = loginInput.identifier.trim();
+    const password = loginInput.password.trim();
+
+    if (!identifier || !password) {
+      setAuthError('Please enter phone/email and password.');
+      return;
+    }
+
+    const found = registeredUsers.find(
+      u => (u.phone === identifier || u.email.toLowerCase() === identifier.toLowerCase()) && u.password === password
+    );
+
+    if (found) {
+      setCurrentUser(found);
+      setIsLoggedIn(true);
+      setSuccessMsg(`Welcome back, ${found.name}! (${found.shopName})`);
+    } else {
+      setAuthError('Invalid credentials or account not found. Please check or sign up.');
+    }
+  };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 font-sans antialiased">
+        <div className="w-full max-w-[420px] bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 bg-gradient-to-tr from-amber-500 to-orange-600 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-lg shadow-orange-500/20">
+              🛒
+            </div>
+            <h1 className="text-xl font-black text-white">Chhotu Kirana Voice POS</h1>
+            <p className="text-xs text-slate-400">Unique Shopkeeper Portal • AI Voice & Ledger</p>
+          </div>
+
+          {authError && (
+            <div className="bg-red-950/80 border border-red-500/50 text-red-200 p-3 rounded-xl text-xs flex items-center space-x-2">
+              <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+              <span>{authError}</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 p-3 rounded-xl text-xs flex items-center space-x-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button
+              onClick={() => { setAuthMode('login'); setAuthError(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${authMode === 'login' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`}
+            >
+              Standard Login
+            </button>
+            <button
+              onClick={() => { setAuthMode('signup'); setAuthError(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${authMode === 'signup' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`}
+            >
+              New Shopkeeper Signup
+            </button>
+          </div>
+
+          {authMode === 'login' ? (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Phone Number or Email</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 9876543210 or ramesh@kirana.com"
+                  value={loginInput.identifier}
+                  onChange={(e) => setLoginInput({ ...loginInput, identifier: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Password</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={loginInput.password}
+                  onChange={(e) => setLoginInput({ ...loginInput, password: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black py-3 rounded-xl text-sm shadow-lg shadow-amber-500/20 hover:opacity-95 transition"
+              >
+                Login to POS
+              </button>
+
+              <div className="text-center pt-2">
+                <span className="text-xs text-slate-500">Demo Account: 9876543210 / password123</span>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleSignup} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Shopkeeper Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Suresh Kumar"
+                  value={signupInput.name}
+                  onChange={(e) => setSignupInput({ ...signupInput, name: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Shop Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Suresh General Store"
+                  value={signupInput.shopName}
+                  onChange={(e) => setSignupInput({ ...signupInput, shopName: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Phone Number</label>
+                  <input
+                    type="tel"
+                    placeholder="9876543210"
+                    value={signupInput.phone}
+                    onChange={(e) => setSignupInput({ ...signupInput, phone: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="store@mail.com"
+                    value={signupInput.email}
+                    onChange={(e) => setSignupInput({ ...signupInput, email: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Password</label>
+                  <input
+                    type="password"
+                    placeholder="••••••••"
+                    value={signupInput.password}
+                    onChange={(e) => setSignupInput({ ...signupInput, password: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">GSTIN (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="07AAAAA0000A1Z5"
+                    value={signupInput.gstin}
+                    onChange={(e) => setSignupInput({ ...signupInput, gstin: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black py-3 rounded-xl text-sm shadow-lg shadow-amber-500/20 hover:opacity-95 transition mt-2"
+              >
+                Register & Start POS
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-start font-sans antialiased">
       <div className="w-full max-w-[440px] min-h-screen bg-slate-950 shadow-2xl border-x border-slate-800 flex flex-col relative overflow-hidden pb-24">
@@ -452,10 +692,10 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center space-x-1.5">
-                <h1 className="font-extrabold text-base text-white">{uiLabels.title}</h1>
-                <span className="text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded-full font-mono font-bold">GEMINI AI</span>
+                <h1 className="font-extrabold text-base text-white">{currentUser?.shopName || uiLabels.title}</h1>
+                <span className="text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded-full font-mono font-bold">AI POS</span>
               </div>
-              <p className="text-[11px] text-slate-400 font-medium">{uiLabels.subtitle}</p>
+              <p className="text-[11px] text-slate-400 font-medium">Owner: {currentUser?.name} | GST: {currentUser?.gstin || 'Unregistered'}</p>
             </div>
           </div>
 
@@ -464,7 +704,7 @@ export default function App() {
             <select
               value={currentLang}
               onChange={(e) => handleLanguageChange(e.target.value)}
-              className="bg-slate-800 text-amber-400 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
+              className="bg-slate-800 text-amber-400 text-xs font-bold px-2 py-1.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
             >
               <option value="hi">🇮🇳 हिन्दी</option>
               <option value="en">🇬🇧 English</option>
@@ -473,18 +713,11 @@ export default function App() {
             </select>
 
             <button
-              onClick={handleRunDemo}
-              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-2.5 py-1.5 rounded-lg shadow transition flex items-center space-x-1"
+              onClick={() => { setIsLoggedIn(false); setCurrentUser(null); }}
+              className="bg-slate-800 hover:bg-red-900/40 text-red-400 font-bold text-xs px-2.5 py-1.5 rounded-lg border border-slate-700 transition"
+              title="Logout"
             >
-              <Play className="w-3.5 h-3.5 fill-slate-950" />
-              <span>{uiLabels.runDemo}</span>
-            </button>
-            <button
-              onClick={handleResetDemo}
-              className="bg-slate-800 text-slate-300 p-1.5 rounded-lg border border-slate-700"
-              title="Reset Demo Data"
-            >
-              <RefreshCw className="w-4 h-4" />
+              Logout
             </button>
           </div>
         </header>
