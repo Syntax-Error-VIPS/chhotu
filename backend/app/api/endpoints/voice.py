@@ -103,16 +103,13 @@ Task:
                 total_calc += float(p.get("price", 40))
 
         if not extracted_items:
-            # Fallback exact default 40 rs bill as requested
-            extracted_items = [{"name": "Kurkure", "qty": 1.0, "unit": "packet", "price": 40.0}]
-            total_calc = 40.0
-
-        return {
-            "cleanedText": req.raw_text,
-            "intent": "billing",
-            "confidence": 95.0,
-            "customerName": "Cash Customer",
-            "items": extracted_items,
-            "totalAmount": total_calc,
-            "speakResponse": f"आपका बिल ₹{total_calc} का है। बना दूँ?"
-        }
+            # Fallback exact default 40 rs bill as requested - Removed this logic, returning empty instead
+            return {
+                "cleanedText": req.raw_text,
+                "intent": "billing",
+                "confidence": 0.0,
+                "customerName": "Cash Customer",
+                "items": [],
+                "totalAmount": 0.0,
+                "speakResponse": "मुझे समझ नहीं आया, कृपया फिर से बोलें।"
+            }
