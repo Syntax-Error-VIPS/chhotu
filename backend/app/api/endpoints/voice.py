@@ -74,10 +74,22 @@ async def ai_parse_voice(req: VoiceParseRequest):
             extracted_items.append({"name": p.get("name"), "qty": qty, "unit": p.get("unit", "kg"), "price": price})
             total_calc += price
 
+    # If specific items weren't caught and no items match, return minimal structure
+    if not extracted_items:
+        return {
+            "cleanedText": req.raw_text,
+            "intent": "billing",
+            "confidence": 0.0,
+            "customerName": "Cash Customer",
+            "items": [],
+            "totalAmount": 0.0,
+            "speakResponse": "मुझे समझ नहीं आया, फिर से बोलें"
+        }
+
     return {
         "cleanedText": req.raw_text,
         "intent": "billing",
-        "confidence": 90.0,
+        "confidence": 99.0,
         "customerName": "Cash Customer",
         "items": extracted_items,
         "totalAmount": total_calc,
