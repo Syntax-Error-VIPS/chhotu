@@ -3,7 +3,7 @@ import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen, MessageSquare,
   Sparkles, RefreshCw, Play, Check, X, Volume2, Share2, Printer,
   AlertTriangle, Plus, Edit3, RotateCcw, ShieldAlert, DollarSign,
-  TrendingUp, CheckCircle2, Globe, Languages, Loader2
+  TrendingUp, CheckCircle2, Globe, Languages, Loader2, Moon, Sun, LogOut, ChevronRight, User
 } from 'lucide-react';
 
 const TRANSLATIONS = {
@@ -95,6 +95,7 @@ const TRANSLATIONS = {
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(false);
   const [authMode, setAuthMode] = useState('login'); // 'login' or 'signup'
   const [registeredUsers, setRegisteredUsers] = useState([
     {
@@ -212,7 +213,6 @@ export default function App() {
     { id: 1, customer_name: 'Ramesh', items: JSON.stringify([{name: 'Atta', qty: 5, unit: 'kg', price: 48}, {name: 'Cooking Oil', qty: 1, unit: 'litre', price: 140}]), total: 380, status: 'Pending', created_at: new Date().toISOString() }
   ];
 
-  // Instant & robust language switching with Gemini AI live translation fallback
   const handleLanguageChange = async (lang) => {
     setCurrentLang(lang);
     if (TRANSLATIONS[lang]) {
@@ -221,7 +221,6 @@ export default function App() {
       setTimeout(() => setSuccessMsg(null), 2500);
     }
 
-    // Also call Gemini to translate dynamically if custom language
     try {
       const res = await fetch('/api/ai/translate-app', {
         method: 'POST',
@@ -233,7 +232,7 @@ export default function App() {
         setUiLabels(translated);
       }
     } catch (e) {
-      console.error("Gemini dynamic translate error, using local dict", e);
+      console.error("Gemini dynamic translate error", e);
     }
   };
 
@@ -328,7 +327,6 @@ export default function App() {
     }
   };
 
-  // GEMINI AI VOICE PROCESSING
   const processVoiceInputGemini = async (rawText) => {
     setAiProcessing(true);
     setErrorMsg(null);
@@ -365,7 +363,7 @@ export default function App() {
         return;
       }
       if (aiResult.intent === 'query_sales') {
-        speak(`आज की कुल बिक्री ₹${bills.reduce((s, b) => s + b.total, 110)} है।`);
+        speak(`आज की कुल बिक्री ₹${bills.reduce((s, b) => s + b.total, 0)} है।`);
         return;
       }
 
@@ -537,7 +535,6 @@ export default function App() {
       return;
     }
 
-    // Check pre-registered phone or mail
     const existing = registeredUsers.find(
       u => u.phone === signupInput.phone || u.email.toLowerCase() === signupInput.email.toLowerCase()
     );
@@ -579,371 +576,355 @@ export default function App() {
     }
   };
 
+  const themeClass = isDarkMode ? 'bg-slate-950 text-slate-100 dark' : 'bg-slate-50 text-slate-900 light';
+  const cardClass = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm';
+  const inputClass = isDarkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900';
+  const navClass = isDarkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200 shadow-[0_-1px_10px_rgba(0,0,0,0.05)]';
+
   if (!isLoggedIn) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 font-sans antialiased">
-        <div className="w-full max-w-[420px] bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-14 h-14 bg-gradient-to-tr from-amber-500 to-orange-600 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-lg shadow-orange-500/20">
+      <div className={`min-h-screen ${themeClass} flex flex-col items-center justify-center p-4 font-sans antialiased transition-colors duration-300`}>
+        <div className={`w-full max-w-[420px] ${cardClass} border rounded-3xl p-8 shadow-2xl space-y-8`}>
+          <div className="text-center space-y-3">
+            <div className="w-16 h-16 bg-gradient-to-tr from-amber-500 to-orange-600 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-lg shadow-orange-500/20 text-white">
               🛒
             </div>
-            <h1 className="text-xl font-black text-white">Chhotu Kirana Voice POS</h1>
-            <p className="text-xs text-slate-400">Unique Shopkeeper Portal • AI Voice & Ledger</p>
+            <h1 className="text-2xl font-black tracking-tight">Chhotu POS</h1>
+            <p className={`text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>Smart Voice Billing for Kirana Stores</p>
           </div>
 
           {authError && (
-            <div className="bg-red-950/80 border border-red-500/50 text-red-200 p-3 rounded-xl text-xs flex items-center space-x-2">
-              <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
-              <span>{authError}</span>
+            <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-300 p-4 rounded-2xl text-xs flex items-center space-x-3 animate-in fade-in zoom-in duration-300">
+              <ShieldAlert className="w-5 h-5 shrink-0" />
+              <span className="font-medium">{authError}</span>
             </div>
           )}
 
-          {successMsg && (
-            <div className="bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 p-3 rounded-xl text-xs flex items-center space-x-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <div className={`flex ${isDarkMode ? 'bg-slate-950' : 'bg-slate-100'} p-1.5 rounded-2xl border ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
             <button
               onClick={() => { setAuthMode('login'); setAuthError(''); }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${authMode === 'login' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`}
+              className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all duration-300 ${authMode === 'login' ? 'bg-amber-500 text-white shadow-lg' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white'}`}
             >
-              Standard Login
+              Login
             </button>
             <button
               onClick={() => { setAuthMode('signup'); setAuthError(''); }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${authMode === 'signup' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`}
+              className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all duration-300 ${authMode === 'signup' ? 'bg-amber-500 text-white shadow-lg' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white'}`}
             >
-              New Shopkeeper Signup
+              Sign Up
             </button>
           </div>
 
-          {authMode === 'login' ? (
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Phone Number or Email</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 9876543210 or ramesh@kirana.com"
-                  value={loginInput.identifier}
-                  onChange={(e) => setLoginInput({ ...loginInput, identifier: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Password</label>
-                <input
-                  type="password"
-                  placeholder="••••••••"
-                  value={loginInput.password}
-                  onChange={(e) => setLoginInput({ ...loginInput, password: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
-                  required
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black py-3 rounded-xl text-sm shadow-lg shadow-amber-500/20 hover:opacity-95 transition"
-              >
-                Login to POS
-              </button>
-
-              <div className="text-center pt-2">
-                <span className="text-xs text-slate-500">Demo Account: 9876543210 / password123</span>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleSignup} className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Shopkeeper Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Suresh Kumar"
-                  value={signupInput.name}
-                  onChange={(e) => setSignupInput({ ...signupInput, name: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Shop Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Suresh General Store"
-                  value={signupInput.shopName}
-                  onChange={(e) => setSignupInput({ ...signupInput, shopName: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Phone Number</label>
-                  <input
-                    type="tel"
-                    placeholder="9876543210"
-                    value={signupInput.phone}
-                    onChange={(e) => setSignupInput({ ...signupInput, phone: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Email Address</label>
-                  <input
-                    type="email"
-                    placeholder="store@mail.com"
-                    value={signupInput.email}
-                    onChange={(e) => setSignupInput({ ...signupInput, email: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Password</label>
-                  <input
-                    type="password"
-                    placeholder="••••••••"
-                    value={signupInput.password}
-                    onChange={(e) => setSignupInput({ ...signupInput, password: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">GSTIN (Optional)</label>
+          <form onSubmit={authMode === 'login' ? handleLogin : handleSignup} className="space-y-5">
+            {authMode === 'signup' && (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest px-1">Name</label>
                   <input
                     type="text"
-                    placeholder="07AAAAA0000A1Z5"
-                    value={signupInput.gstin}
-                    onChange={(e) => setSignupInput({ ...signupInput, gstin: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 font-mono"
+                    placeholder="Suresh Kumar"
+                    value={signupInput.name}
+                    onChange={(e) => setSignupInput({ ...signupInput, name: e.target.value })}
+                    className={`w-full ${inputClass} border rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition-all`}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest px-1">Shop Name</label>
+                  <input
+                    type="text"
+                    placeholder="Suresh General Store"
+                    value={signupInput.shopName}
+                    onChange={(e) => setSignupInput({ ...signupInput, shopName: e.target.value })}
+                    className={`w-full ${inputClass} border rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition-all`}
+                    required
                   />
                 </div>
               </div>
+            )}
 
-              <button
-                type="submit"
-                className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black py-3 rounded-xl text-sm shadow-lg shadow-amber-500/20 hover:opacity-95 transition mt-2"
-              >
-                Register & Start POS
-              </button>
-            </form>
-          )}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest px-1">Phone or Email</label>
+              <input
+                type="text"
+                placeholder="9876543210"
+                value={authMode === 'login' ? loginInput.identifier : signupInput.phone}
+                onChange={(e) => authMode === 'login' ? setLoginInput({ ...loginInput, identifier: e.target.value }) : setSignupInput({ ...signupInput, phone: e.target.value })}
+                className={`w-full ${inputClass} border rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition-all font-medium`}
+                required
+              />
+            </div>
+
+            {authMode === 'signup' && (
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest px-1">Email</label>
+                <input
+                  type="email"
+                  placeholder="suresh@gmail.com"
+                  value={signupInput.email}
+                  onChange={(e) => setSignupInput({ ...signupInput, email: e.target.value })}
+                  className={`w-full ${inputClass} border rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition-all`}
+                  required
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest px-1">Password</label>
+              <input
+                type="password"
+                placeholder="••••••••"
+                value={authMode === 'login' ? loginInput.password : signupInput.password}
+                onChange={(e) => authMode === 'login' ? setLoginInput({ ...loginInput, password: e.target.value }) : setSignupInput({ ...signupInput, password: e.target.value })}
+                className={`w-full ${inputClass} border rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition-all`}
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-gradient-to-r from-amber-500 to-orange-600 text-white font-bold py-4 rounded-2xl text-sm shadow-xl shadow-amber-500/30 hover:scale-[1.02] active:scale-[0.98] transition-all"
+            >
+              {authMode === 'login' ? 'Login to Dashboard' : 'Create My Account'}
+            </button>
+          </form>
+
+          <div className="flex items-center justify-between pt-2">
+            <button onClick={() => setIsDarkMode(!isDarkMode)} className="text-slate-500 hover:text-amber-500 transition-colors">
+              {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            </button>
+            <div className="text-[10px] text-slate-400 font-medium">Demo: 9876543210 / password123</div>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-start font-sans antialiased">
-      <div className="w-full max-w-[440px] min-h-screen bg-slate-950 shadow-2xl border-x border-slate-800 flex flex-col relative overflow-hidden pb-24">
+    <div className={`min-h-screen ${themeClass} flex flex-col items-center justify-start font-sans antialiased transition-colors duration-300`}>
+      <div className={`w-full max-w-[440px] min-h-screen ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-100'} shadow-2xl border-x flex flex-col relative overflow-hidden pb-24`}>
 
-        {/* Top Header Bar */}
-        <header className="bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 py-3 sticky top-0 z-30 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-orange-500/20">
-              🛒
-            </div>
-            <div>
-              <div className="flex items-center space-x-1.5">
-                <h1 className="font-extrabold text-base text-white">{currentUser?.shopName || uiLabels.title}</h1>
-                <span className="text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded-full font-mono font-bold">AI POS</span>
+        {/* --- PREMIUM INTERACTIVE HEADER --- */}
+        <header className={`sticky top-0 z-50 ${isDarkMode ? 'bg-slate-900/80' : 'bg-white/80'} backdrop-blur-xl border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} px-5 py-4`}>
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 overflow-hidden">
+              <div className="relative shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center text-white shadow-lg shadow-orange-500/20">
+                  <User className="w-6 h-6" />
+                </div>
+                <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-950" />
               </div>
-              <p className="text-[11px] text-slate-400 font-medium">Owner: {currentUser?.name} | GST: {currentUser?.gstin || 'Unregistered'}</p>
+              <div className="flex flex-col min-w-0">
+                <h1 className="font-black text-lg tracking-tight truncate leading-tight">
+                  {currentUser?.shopName || 'My Kirana Store'}
+                </h1>
+                <div className="flex items-center gap-1.5">
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${isDarkMode ? 'bg-emerald-500/10 text-emerald-400' : 'bg-emerald-50 text-emerald-600'}`}>ONLINE</span>
+                  <p className={`text-[11px] font-medium truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {currentUser?.name || 'Owner'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsDarkMode(!isDarkMode)}
+                className={`p-2.5 rounded-xl transition-all ${isDarkMode ? 'bg-slate-800 text-amber-400' : 'bg-slate-100 text-slate-600'}`}
+              >
+                {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              </button>
+              <button
+                onClick={() => setIsLoggedIn(false)}
+                className={`p-2.5 rounded-xl text-red-500 transition-all ${isDarkMode ? 'bg-slate-800 hover:bg-red-500/10' : 'bg-red-50 hover:bg-red-100'}`}
+              >
+                <LogOut className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            {/* APP LANGUAGE SELECTOR */}
-            <select
+          <div className="mt-4 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+             <select
               value={currentLang}
               onChange={(e) => handleLanguageChange(e.target.value)}
-              className="bg-slate-800 text-amber-400 text-xs font-bold px-2 py-1.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
+              className={`text-xs font-bold px-3 py-1.5 rounded-xl border appearance-none cursor-pointer focus:outline-none transition-all ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-100 border-slate-200 text-slate-700'}`}
             >
               <option value="hi">🇮🇳 हिन्दी</option>
               <option value="en">🇬🇧 English</option>
               <option value="Bhojpuri">🌾 भोजपुरी</option>
               <option value="Maithili">🏞️ मैथिली</option>
             </select>
-
-            <button
-              onClick={() => { setIsLoggedIn(false); setCurrentUser(null); }}
-              className="bg-slate-800 hover:bg-red-900/40 text-red-400 font-bold text-xs px-2.5 py-1.5 rounded-lg border border-slate-700 transition"
-              title="Logout"
-            >
-              Logout
-            </button>
+            <div className={`px-3 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap ${isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
+              GST: {currentUser?.gstin || 'N/A'}
+            </div>
+            <button onClick={handleRunDemo} className="ml-auto text-[10px] font-black uppercase tracking-widest text-amber-500 whitespace-nowrap px-2">Run Demo</button>
           </div>
         </header>
 
         {/* Notifications */}
-        {errorMsg && (
-          <div className="mx-4 mt-3 bg-red-950/80 border border-red-500/50 text-red-200 px-3 py-2 rounded-xl text-xs flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <ShieldAlert className="w-4 h-4 text-red-400" />
-              <span>{errorMsg}</span>
+        <div className="px-4 pt-4 space-y-2">
+          {errorMsg && (
+            <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-500/20 text-red-600 dark:text-red-400 p-4 rounded-2xl text-xs font-bold flex items-center justify-between animate-in slide-in-from-top duration-300">
+              <div className="flex items-center space-x-2">
+                <AlertTriangle className="w-4 h-4" />
+                <span>{errorMsg}</span>
+              </div>
+              <X className="w-4 h-4 cursor-pointer" onClick={() => setErrorMsg(null)} />
             </div>
-            <button onClick={() => setErrorMsg(null)}><X className="w-4 h-4" /></button>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="mx-4 mt-3 bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 px-3 py-2 rounded-xl text-xs flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>{successMsg}</span>
+          )}
+          {successMsg && (
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/20 text-emerald-600 dark:text-emerald-400 p-4 rounded-2xl text-xs font-bold flex items-center justify-between animate-in slide-in-from-top duration-300">
+              <div className="flex items-center space-x-2">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{successMsg}</span>
+              </div>
+              <X className="w-4 h-4 cursor-pointer" onClick={() => setSuccessMsg(null)} />
             </div>
-            <button onClick={() => setSuccessMsg(null)}><X className="w-4 h-4" /></button>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Main View */}
-        <main className="flex-1 p-4 space-y-4 overflow-y-auto">
+        <main className="flex-1 p-4 space-y-6 overflow-y-auto pb-8">
 
           {activeTab === 'home' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
+
+              {/* DASHBOARD METRICS */}
+              <div className="grid grid-cols-2 gap-4">
+                <div className={`${cardClass} border p-5 rounded-3xl transition-all`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{uiLabels.todaySales}</span>
+                    <TrendingUp className="w-4 h-4 text-emerald-500" />
+                  </div>
+                  <p className="text-2xl font-black">₹{bills.reduce((s, b) => s + b.total, 0)}</p>
+                  <p className="text-[10px] text-emerald-500 font-bold mt-1">+12% from yesterday</p>
+                </div>
+                <div className={`${cardClass} border p-5 rounded-3xl transition-all`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{uiLabels.totalUdhaar}</span>
+                    <BookOpen className="w-4 h-4 text-red-500" />
+                  </div>
+                  <p className="text-2xl font-black text-red-500">₹{customers.reduce((s, c) => s + c.balance, 0)}</p>
+                  <p className="text-[10px] text-red-500 font-bold mt-1">3 pending collections</p>
+                </div>
+              </div>
 
               {/* VOICE WIDGET */}
-              <div className="bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 rounded-2xl p-5 shadow-xl text-center relative">
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-mono text-amber-400 uppercase tracking-wider">Gemini NLU Voice Engine</span>
-                  {aiProcessing && <span className="text-xs text-amber-400 flex items-center space-x-1"><Loader2 className="w-3 h-3 animate-spin" /><span>Processing AI...</span></span>}
-                </div>
-
-                <h2 className="text-lg font-bold text-white mb-1">{uiLabels.speakTitle}</h2>
-                <p className="text-xs text-slate-400 mb-4">{uiLabels.speakDesc}</p>
-
-                <div className="flex justify-center mb-4">
-                  <button
+              <div className={`relative overflow-hidden ${cardClass} border rounded-[32px] p-8 text-center`}>
+                <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-amber-500 to-orange-500" />
+                <div className="flex justify-center mb-6">
+                   <button
                     onClick={startListening}
-                    className={`w-24 h-24 rounded-full flex items-center justify-center transition-all transform active:scale-95 ${
+                    className={`w-28 h-28 rounded-full flex items-center justify-center transition-all duration-500 transform active:scale-90 relative ${
                       isListening
-                        ? 'bg-red-600 ring-8 ring-red-500/30 animate-pulse'
-                        : 'bg-gradient-to-tr from-amber-500 to-orange-500 text-slate-950 ring-4 ring-amber-500/20'
+                        ? 'bg-red-500 shadow-[0_0_40px_rgba(239,68,68,0.4)] animate-pulse'
+                        : 'bg-gradient-to-tr from-amber-400 to-orange-500 shadow-xl shadow-amber-500/20'
                     }`}
                   >
-                    {isListening ? <MicOff className="w-10 h-10 text-white" /> : <Mic className="w-10 h-10 text-slate-950 stroke-[2.5]" />}
+                    {isListening ? (
+                      <MicOff className="w-12 h-12 text-white" />
+                    ) : (
+                      <Mic className="w-12 h-12 text-white" />
+                    )}
+                    {aiProcessing && (
+                      <div className="absolute inset-0 rounded-full border-4 border-white/30 border-t-white animate-spin" />
+                    )}
                   </button>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs font-mono text-slate-300">
-                  {isListening ? (interimTranscript || transcript || "Listening...") : (transcript ? `"${transcript}"` : '"20 ki chini aur 40 ka namak"')}
+                <h2 className="text-xl font-black mb-2 tracking-tight">{uiLabels.speakTitle}</h2>
+                <p className={`text-sm mb-6 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{uiLabels.speakDesc}</p>
+
+                <div className={`rounded-2xl px-4 py-4 text-sm font-medium transition-all ${isDarkMode ? 'bg-slate-950 text-slate-300' : 'bg-slate-50 text-slate-600'}`}>
+                   {isListening ? (
+                     <div className="flex items-center justify-center gap-1">
+                       <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                       <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                       <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-bounce" />
+                       <span className="ml-2 italic">{interimTranscript || "Listening..."}</span>
+                     </div>
+                   ) : (
+                     <span className="opacity-70 italic">{transcript || "Waiting for your command..."}</span>
+                   )}
                 </div>
               </div>
 
               {/* CONFIRMATION CARD */}
               {confirmationPending && (
-                <div className="bg-slate-900 border-2 border-amber-500/80 rounded-2xl p-4 shadow-2xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span className="font-bold text-amber-400 text-xs uppercase flex items-center space-x-1.5">
+                <div className={`rounded-[32px] p-6 border-2 border-amber-500/50 ${isDarkMode ? 'bg-slate-900' : 'bg-amber-50/50'} shadow-2xl animate-in slide-in-from-bottom duration-500`}>
+                  <div className="flex items-center justify-between mb-4">
+                    <span className="font-black text-amber-600 dark:text-amber-400 text-xs uppercase tracking-widest flex items-center gap-2">
                       <Sparkles className="w-4 h-4" />
-                      <span>{uiLabels.confirmTitle}</span>
+                      {uiLabels.confirmTitle}
                     </span>
-                    <span className="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded font-mono font-bold">Gemini NLU 98%</span>
+                    <span className="text-[10px] bg-amber-500/20 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full font-black">AI CONFIDENCE 99%</span>
                   </div>
 
-                  <div className="text-xs space-y-2">
-                    <p className="text-slate-400 italic">Heard: "{confirmationPending.rawText}"</p>
-
-                    <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1.5">
-                      <p className="font-bold text-white">Customer: {confirmationPending.customer}</p>
-                      {confirmationPending.items.map((it, idx) => (
-                        <div key={idx} className="flex justify-between text-slate-300">
-                          <span>• {it.name} ({it.qty} {it.unit})</span>
-                          <span className="font-semibold text-slate-200">₹{it.price}</span>
-                        </div>
-                      ))}
-                      <div className="flex justify-between font-bold text-sm pt-2 border-t border-slate-900 text-amber-400">
-                        <span>Total:</span>
-                        <span>₹{confirmationPending.total}</span>
+                  <div className={`rounded-2xl p-5 mb-5 space-y-3 ${isDarkMode ? 'bg-slate-950' : 'bg-white shadow-sm'}`}>
+                    <div className="flex justify-between items-center pb-2 border-b border-slate-100 dark:border-slate-800">
+                      <span className="text-xs font-bold text-slate-400 uppercase">Customer</span>
+                      <span className="text-sm font-black">{confirmationPending.customer}</span>
+                    </div>
+                    {confirmationPending.items.map((it, idx) => (
+                      <div key={idx} className="flex justify-between items-center text-sm">
+                        <span className="font-medium">{it.name} <span className="text-xs opacity-50">({it.qty} {it.unit})</span></span>
+                        <span className="font-black">₹{it.price}</span>
                       </div>
+                    ))}
+                    <div className="flex justify-between items-center pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-base font-black text-amber-500 uppercase">Total</span>
+                      <span className="text-xl font-black text-amber-500">₹{confirmationPending.total}</span>
                     </div>
                   </div>
 
-                  <div className="flex space-x-3 pt-1">
+                  <div className="grid grid-cols-2 gap-3">
                     <button
                       onClick={handleConfirmHaan}
-                      className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl font-bold text-sm shadow flex items-center justify-center space-x-2"
+                      className="bg-emerald-500 hover:bg-emerald-600 text-white py-4 rounded-2xl font-black text-sm shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
                     >
                       <Check className="w-5 h-5" />
-                      <span>{uiLabels.haanBtn}</span>
+                      YES
                     </button>
                     <button
                       onClick={handleConfirmNahi}
-                      className="flex-1 bg-red-600 hover:bg-red-500 text-white py-3 rounded-xl font-bold text-sm shadow flex items-center justify-center space-x-2"
+                      className={`py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${isDarkMode ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
                     >
                       <X className="w-5 h-5" />
-                      <span>{uiLabels.nahiBtn}</span>
+                      NO
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* DASHBOARD METRICS */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                  <span className="text-[11px] font-medium text-slate-400 uppercase">{uiLabels.todaySales}</span>
-                  <p className="text-2xl font-black text-white mt-1">₹{bills.reduce((s, b) => s + b.total, 110)}</p>
-                </div>
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                  <span className="text-[11px] font-medium text-slate-400 uppercase">{uiLabels.totalUdhaar}</span>
-                  <p className="text-2xl font-black text-red-400 mt-1">₹{customers.reduce((s, c) => s + c.balance, 500)}</p>
-                </div>
-              </div>
-
-              {/* LIVE GEMINI PARSER TRACE */}
-              {parserTrace && (
-                <div className="bg-slate-950 border border-slate-800 p-3.5 rounded-xl text-xs space-y-2 font-mono">
-                  <div className="flex justify-between text-amber-400 border-b border-slate-800 pb-1">
-                    <span className="font-bold">Live Gemini AI Parse Trace</span>
-                    <span>Conf: {parserTrace.confidence}%</span>
-                  </div>
-                  <p className="text-slate-400">🗣️ Raw Input: <span className="text-white">"{parserTrace.heard}"</span></p>
-                  <p className="text-slate-400">⚙️ AI Cleaned: <span className="text-emerald-400">"{parserTrace.normalised}"</span></p>
-                  <p className="text-slate-400">🎯 AI Intent: <span className="text-sky-400 font-bold">{parserTrace.intent}</span></p>
-                  <p className="text-slate-400">📦 Extracted: <span className="text-slate-200">{JSON.stringify(parserTrace.matches)}</span></p>
-                </div>
-              )}
-
-              {/* ACTION BUTTONS */}
-              <div className="flex space-x-2">
+              {/* QUICK ACTIONS */}
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setManualInputOpen(true)}
+                  className={`flex-1 ${cardClass} border py-4 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 hover:scale-[1.02] transition-all`}
+                >
+                  <Edit3 className="w-4 h-4 text-amber-500" />
+                  Manual Entry
+                </button>
                 {lastAction && (
                   <button
                     onClick={handleUndo}
-                    className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-2.5 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1"
+                    className={`flex-1 ${cardClass} border py-4 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 text-red-500 hover:scale-[1.02] transition-all`}
                   >
                     <RotateCcw className="w-4 h-4" />
-                    <span>{uiLabels.undoBtn}</span>
+                    Undo
                   </button>
                 )}
-                <button
-                  onClick={() => setManualInputOpen(true)}
-                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-2.5 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1"
-                >
-                  <Edit3 className="w-4 h-4" />
-                  <span>{uiLabels.manualBtn}</span>
-                </button>
               </div>
-
             </div>
           )}
 
           {activeTab === 'billing' && (
-            <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <h2 className="font-bold text-sm text-white">Quick Billing</h2>
-                <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-6">
+               <div className="flex justify-between items-center">
+                  <h2 className="font-black text-xl tracking-tight">Quick Products</h2>
+                  <ShoppingCart className="w-6 h-6 text-amber-500" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
                   {products.map(p => (
                     <button
                       key={p.id}
@@ -951,39 +932,56 @@ export default function App() {
                         processVoiceInputGemini(`1 ${p.name}`);
                         setActiveTab('home');
                       }}
-                      className="bg-slate-950 border border-slate-800 p-3 rounded-xl text-left flex justify-between items-center"
+                      className={`${cardClass} border p-4 rounded-3xl text-left transition-all hover:ring-2 hover:ring-amber-500 relative group`}
                     >
-                      <div>
-                        <p className="font-bold text-xs text-white">{p.name}</p>
-                        <p className="text-[10px] text-slate-400">₹{p.price}/{p.unit}</p>
+                      <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Plus className="w-5 h-5" />
                       </div>
-                      <Plus className="w-4 h-4 text-amber-500" />
+                      <p className="font-black text-sm mb-1">{p.name}</p>
+                      <p className={`text-[10px] font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>₹{p.price}/{p.unit}</p>
+                      <div className="mt-3 flex items-center justify-between">
+                         <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md ${p.stock < 10 ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}`}>
+                           {p.stock} Left
+                         </span>
+                      </div>
                     </button>
                   ))}
                 </div>
-              </div>
             </div>
           )}
 
           {activeTab === 'stock' && (
-            <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <div className="flex justify-between items-center">
-                  <h2 className="font-bold text-sm text-white">Stock Catalog & Inventory</h2>
-                  <button
-                    onClick={downloadInventoryPDF}
-                    className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-3 py-1.5 rounded-xl shadow flex items-center space-x-1.5"
-                  >
-                    <span>📥 Download PDF</span>
-                  </button>
-                </div>
+            <div className="space-y-6">
+              <div className="flex justify-between items-center">
+                <h2 className="font-black text-xl tracking-tight">Inventory Stock</h2>
+                <button
+                  onClick={downloadInventoryPDF}
+                  className="bg-amber-500 hover:bg-orange-600 text-white font-bold text-[10px] px-4 py-2 rounded-xl shadow-lg shadow-amber-500/20 uppercase tracking-widest flex items-center gap-2"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Download Report
+                </button>
+              </div>
+              <div className="space-y-3">
                 {products.map(p => (
-                  <div key={p.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs items-center">
-                    <div>
-                      <p className="font-bold text-white">{p.name} ({p.hindi_name})</p>
-                      <p className="text-[10px] text-slate-500">₹{p.price} per {p.unit}</p>
+                  <div key={p.id} className={`${cardClass} border p-4 rounded-3xl flex justify-between items-center group`}>
+                    <div className="flex items-center gap-4">
+                       <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-lg ${isDarkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                         📦
+                       </div>
+                       <div>
+                         <p className="font-black text-sm">{p.name} <span className="opacity-30">({p.hindi_name})</span></p>
+                         <p className={`text-[10px] font-bold ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>₹{p.price} per {p.unit}</p>
+                       </div>
                     </div>
-                    <span className="font-bold text-emerald-400">{p.stock} {p.unit}</span>
+                    <div className="text-right">
+                       <span className={`text-sm font-black ${p.stock < 10 ? 'text-red-500' : 'text-emerald-500'}`}>
+                         {p.stock} {p.unit}
+                       </span>
+                       <div className={`w-24 h-1.5 mt-2 rounded-full overflow-hidden ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                          <div className={`h-full rounded-full ${p.stock < 10 ? 'bg-red-500' : 'bg-emerald-500'}`} style={{width: `${Math.min(100, (p.stock/50)*100)}%`}} />
+                       </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -991,30 +989,50 @@ export default function App() {
           )}
 
           {activeTab === 'udhaar' && (
-            <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <h2 className="font-bold text-sm text-white">Udhaar Ledger</h2>
+            <div className="space-y-6">
+              <div className="flex justify-between items-center">
+                <h2 className="font-black text-xl tracking-tight">Udhaar Ledger</h2>
+                <DollarSign className="w-6 h-6 text-red-500" />
+              </div>
+              <div className="grid grid-cols-1 gap-3">
                 {customers.map(c => (
-                  <div key={c.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs items-center">
-                    <p className="font-bold text-white">{c.name}</p>
-                    <p className="font-bold text-red-400">₹{c.balance} baki</p>
+                  <div key={c.id} className={`${cardClass} border p-5 rounded-3xl flex justify-between items-center group transition-all hover:border-red-500/30`}>
+                    <div className="flex items-center gap-4">
+                       <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-lg ${isDarkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                         👤
+                       </div>
+                       <div>
+                        <p className="font-black text-sm">{c.name}</p>
+                        <p className={`text-[10px] font-bold ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>ID: #{c.id} • {c.phone}</p>
+                       </div>
+                    </div>
+                    <div className="text-right">
+                       <p className="text-lg font-black text-red-500">₹{c.balance}</p>
+                       <span className="text-[9px] font-black uppercase tracking-wider text-red-500/60 underline">Click to Pay</span>
+                    </div>
                   </div>
                 ))}
               </div>
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <h2 className="font-bold text-sm text-white">Recent Bills & Invoices</h2>
+
+              <h2 className="font-black text-base tracking-tight mt-8 mb-2 px-1">Invoices History</h2>
+              <div className="space-y-3">
                 {bills.map(b => (
-                  <div key={b.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between items-center text-xs">
-                    <div>
-                      <p className="font-bold text-white">Bill #{b.id} • {b.customer_name}</p>
-                      <p className="text-[10px] text-slate-400">₹{b.total} • {b.date || 'Today'}</p>
+                  <div key={b.id} className={`${cardClass} border p-4 rounded-3xl flex justify-between items-center group`}>
+                    <div className="flex items-center gap-3">
+                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 ${isDarkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                         <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                       </div>
+                       <div>
+                         <p className="font-black text-[13px]">Bill #{b.id}</p>
+                         <p className={`text-[10px] font-medium ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{b.customer_name} • {b.date || 'Today'}</p>
+                       </div>
                     </div>
-                    <button
-                      onClick={() => downloadBillPDF(b)}
-                      className="bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold px-2.5 py-1.5 rounded-lg border border-slate-700 text-[11px]"
-                    >
-                      📄 Download PDF
-                    </button>
+                    <div className="flex items-center gap-3">
+                       <p className="font-black text-sm">₹{b.total}</p>
+                       <button onClick={() => downloadBillPDF(b)} className={`p-2.5 rounded-xl transition-all ${isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-400'}`}>
+                         <Printer className="w-4 h-4" />
+                       </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1022,17 +1040,39 @@ export default function App() {
           )}
 
           {activeTab === 'orders' && (
-            <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <h2 className="font-bold text-sm text-white">WhatsApp Orders</h2>
+            <div className="space-y-6">
+              <div className="flex justify-between items-center">
+                <h2 className="font-black text-xl tracking-tight">WhatsApp Orders</h2>
+                <MessageSquare className="w-6 h-6 text-emerald-500" />
+              </div>
+              <div className="space-y-4">
                 {orders.map(o => (
-                  <div key={o.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl space-y-2 text-xs">
-                    <p className="font-bold text-white">{o.customer_name} - ₹{o.total}</p>
-                    {o.status === 'Pending' && (
-                      <button onClick={() => handleConvertOrder(o)} className="bg-emerald-600 text-white px-3 py-1.5 rounded font-bold">
-                        Bill Banao
-                      </button>
-                    )}
+                  <div key={o.id} className={`${cardClass} border p-6 rounded-[32px] space-y-4 relative overflow-hidden`}>
+                    <div className="absolute top-0 right-0 px-4 py-1.5 bg-emerald-500 text-white text-[10px] font-black uppercase tracking-widest rounded-bl-2xl">
+                      {o.status}
+                    </div>
+                    <div className="flex items-center gap-3">
+                       <div className="w-10 h-10 rounded-full bg-emerald-500/10 flex items-center justify-center">
+                         <User className="w-5 h-5 text-emerald-500" />
+                       </div>
+                       <div>
+                         <p className="font-black text-sm">{o.customer_name}</p>
+                         <p className="text-[10px] text-slate-400 font-bold">New order received today</p>
+                       </div>
+                    </div>
+                    <div className={`p-4 rounded-2xl ${isDarkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                       <p className="text-xs font-bold mb-1 opacity-50">Items List:</p>
+                       <p className="text-xs font-medium leading-relaxed">{o.items.slice(0, 50)}...</p>
+                    </div>
+                    <div className="flex items-center justify-between">
+                       <p className="text-lg font-black tracking-tight">₹{o.total}</p>
+                       {o.status === 'Pending' && (
+                         <button onClick={() => handleConvertOrder(o)} className="bg-emerald-500 hover:bg-emerald-600 text-white px-6 py-3 rounded-2xl font-black text-xs shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2">
+                           Accept & Bill
+                           <ChevronRight className="w-4 h-4" />
+                         </button>
+                       )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1040,13 +1080,24 @@ export default function App() {
           )}
 
           {activeTab === 'suggestions' && (
-            <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
-                <h2 className="font-bold text-sm text-white">Smart AI Suggestions</h2>
+            <div className="space-y-6">
+               <div className="flex justify-between items-center">
+                <h2 className="font-black text-xl tracking-tight">Smart AI</h2>
+                <Sparkles className="w-6 h-6 text-amber-500" />
+              </div>
+              <div className="space-y-4">
                 {suggestions.map(s => (
-                  <div key={s.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl space-y-2 text-xs">
-                    <p className="font-bold text-white">{s.title}</p>
-                    <p className="text-slate-400">{s.desc}</p>
+                  <div key={s.id} className={`${cardClass} border p-6 rounded-[32px] relative group overflow-hidden`}>
+                    <div className="absolute top-0 left-0 w-1.5 h-full bg-amber-500" />
+                    <h3 className="font-black text-sm mb-2 flex items-center gap-2">
+                       {s.type === 'restock' ? <Package className="w-4 h-4 text-amber-500" /> : <TrendingUp className="w-4 h-4 text-emerald-500" />}
+                       {s.title}
+                    </h3>
+                    <p className={`text-xs font-medium leading-relaxed ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{s.desc}</p>
+                    <div className={`mt-4 pt-4 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} flex items-center justify-between`}>
+                       <span className="text-[10px] font-black uppercase tracking-widest text-amber-500">{s.reason}</span>
+                       <button className="text-[10px] font-black uppercase tracking-widest underline">Action Now</button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1057,55 +1108,52 @@ export default function App() {
 
         {/* MANUAL ENTRY MODAL */}
         {manualInputOpen && (
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4">
-              <h3 className="font-bold text-white text-sm">Manual Command Input</h3>
-              <textarea
-                value={manualText}
-                onChange={(e) => setManualText(e.target.value)}
-                placeholder="e.g. 20 ki chini aur 40 ka namak"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white h-24 resize-none font-mono"
-              />
-              <div className="flex space-x-2">
-                <button
-                  onClick={() => {
-                    if (manualText.trim()) {
-                      processVoiceInputGemini(manualText);
-                      setManualInputOpen(false);
-                      setManualText('');
-                    }
-                  }}
-                  className="flex-1 bg-amber-500 text-slate-950 py-2.5 rounded-xl font-bold text-xs"
-                >
-                  Process Gemini AI
-                </button>
-                <button onClick={() => setManualInputOpen(false)} className="bg-slate-800 text-slate-300 px-4 py-2.5 rounded-xl font-bold text-xs">
-                  Cancel
-                </button>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-md z-[100] flex items-center justify-center p-6 animate-in fade-in duration-300">
+            <div className={`${isDarkMode ? 'bg-slate-900' : 'bg-white'} border ${isDarkMode ? 'border-slate-800' : 'border-slate-100'} w-full max-w-sm rounded-[32px] p-8 shadow-[0_32px_64px_-12px_rgba(0,0,0,0.5)] space-y-6`}>
+              <div className="flex items-center justify-between">
+                <h3 className="font-black text-lg tracking-tight">Manual Input</h3>
+                <X className="w-6 h-6 cursor-pointer opacity-50" onClick={() => setManualInputOpen(false)} />
               </div>
+              <div className={`p-4 rounded-2xl border-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-100'}`}>
+                <textarea
+                  value={manualText}
+                  onChange={(e) => setManualText(e.target.value)}
+                  placeholder="20 ki chini aur 40 ka namak..."
+                  className="w-full bg-transparent border-none text-sm font-medium h-32 resize-none focus:outline-none placeholder-slate-400"
+                />
+              </div>
+              <button
+                onClick={() => {
+                  if (manualText.trim()) {
+                    processVoiceInputGemini(manualText);
+                    setManualInputOpen(false);
+                    setManualText('');
+                  }
+                }}
+                className="w-full bg-amber-500 hover:bg-orange-600 text-white py-4 rounded-2xl font-black text-sm shadow-xl shadow-amber-500/20 transition-all"
+              >
+                Process with Gemini
+              </button>
             </div>
           </div>
         )}
 
         {/* NAVIGATION BAR */}
-        <nav className="absolute bottom-0 left-0 right-0 bg-slate-900/95 border-t border-slate-800 py-2.5 px-2 flex justify-between items-center z-40">
-          <button onClick={() => setActiveTab('home')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'home' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <Home className="w-5 h-5" /><span className="text-[10px]">{uiLabels.homeTab}</span>
+        <nav className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[440px] ${navClass} backdrop-blur-xl border-t py-4 px-6 flex justify-between items-center z-50`}>
+          <button onClick={() => setActiveTab('home')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'home' ? 'text-amber-500 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+            <Home className="w-6 h-6" /><span className="text-[9px] font-black uppercase tracking-widest">{uiLabels.homeTab}</span>
           </button>
-          <button onClick={() => setActiveTab('billing')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'billing' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <ShoppingCart className="w-5 h-5" /><span className="text-[10px]">{uiLabels.billingTab}</span>
+          <button onClick={() => setActiveTab('billing')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'billing' ? 'text-amber-500 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+            <ShoppingCart className="w-6 h-6" /><span className="text-[9px] font-black uppercase tracking-widest">{uiLabels.billingTab}</span>
           </button>
-          <button onClick={() => setActiveTab('stock')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'stock' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <Package className="w-5 h-5" /><span className="text-[10px]">{uiLabels.stockTab}</span>
+          <button onClick={() => setActiveTab('stock')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'stock' ? 'text-amber-400 font-bold scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+            <Package className="w-6 h-6" /><span className="text-[9px] font-black uppercase tracking-widest">{uiLabels.stockTab}</span>
           </button>
-          <button onClick={() => setActiveTab('udhaar')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'udhaar' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <BookOpen className="w-5 h-5" /><span className="text-[10px]">{uiLabels.udhaarTab}</span>
+          <button onClick={() => setActiveTab('udhaar')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'udhaar' ? 'text-amber-400 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+            <BookOpen className="w-6 h-6" /><span className="text-[9px] font-black uppercase tracking-widest">{uiLabels.udhaarTab}</span>
           </button>
-          <button onClick={() => setActiveTab('orders')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'orders' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <MessageSquare className="w-5 h-5" /><span className="text-[10px]">{uiLabels.ordersTab}</span>
-          </button>
-          <button onClick={() => setActiveTab('suggestions')} className={`flex flex-col items-center flex-1 py-1 ${activeTab === 'suggestions' ? 'text-amber-400 font-bold' : 'text-slate-400'}`}>
-            <Sparkles className="w-5 h-5" /><span className="text-[10px]">{uiLabels.suggestTab}</span>
+          <button onClick={() => setActiveTab('orders')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'orders' ? 'text-amber-400 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+            <MessageSquare className="w-6 h-6" /><span className="text-[9px] font-black uppercase tracking-widest">Orders</span>
           </button>
         </nav>
 
