@@ -5,4 +5,5 @@ pydantic-settings
 httpx
 python-multipart
 python-dotenv
-sqlalchemy
+supabase
+gunicorn
