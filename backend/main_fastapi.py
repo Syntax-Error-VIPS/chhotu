@@ -53,7 +53,7 @@ async def call_gemini_async(prompt: str) -> str:
 
 @app.post("/api/ai/parse-voice", response_model=ParseResponse)
 async def ai_parse_voice(req: VoiceParseRequest):
-    products_path = os.path.join(os.path.dirname(__file__), "products_seed.json")
+    products_path = os.path.join(os.path.dirname(__file__), "..", "data", "products_seed.json")
     with open(products_path, "r", encoding="utf-8") as f:
         catalog = json.load(f)
 
