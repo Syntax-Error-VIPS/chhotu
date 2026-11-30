@@ -1,5 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
+import os
+
+# Load .env file from the root directory
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
 from app.api.api_v1 import api_router
 from app.core.config import settings
 
