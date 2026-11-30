@@ -1,0 +1,9 @@
+node_modules/
+client/node_modules/
+client/dist/
+dist/
+.env
+*.db
+*.db-journal
+.DS_Store
+Thumbs.db
