@@ -1,7 +1,10 @@
 {
+  "buildCommand": "cd frontend/client && npm install && npm run build",
+  "outputDirectory": "frontend/client/dist",
+  "installCommand": "npm install",
+  "framework": "vite",
   "rewrites": [
     { "source": "/api/ai/(.*)", "destination": "/api/index.py" },
-    { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/(.*)", "destination": "/frontend/client/$1" }
+    { "source": "/api/(.*)", "destination": "/api/index.py" }
   ]
 }
