@@ -8,10 +8,11 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
-    # Path to data
-    BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    # Path to data - corrected for Render environment
+    # In Render, your Root Directory is 'backend', so '..' is the root.
+    BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     DATA_DIR: str = os.path.join(BASE_DIR, "data")
-    PRODUCTS_SEED_PATH: str = os.path.join(DATA_DIR, "products_seed.json")
+    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{os.path.join(DATA_DIR, 'chhotu.db')}")
 
     class Config:
         case_sensitive = True

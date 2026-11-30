@@ -1,3 +1,5 @@
+import json
+import os
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.db.session import get_db, engine, Base
@@ -6,6 +8,7 @@ from app.models.customer import Customer
 from app.models.ledger import Ledger
 from app.models.bill import Bill
 from app.models.order import Order
+from app.core.config import settings
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -18,7 +21,6 @@ def seed_database():
     db = next(get_db())
     try:
         if db.query(Product).count() == 0:
-            # Adding one default item to ensure the UI has something to show
             p = Product(
                 name="Kurkure",
                 hindi_name="कुरकुरे",
@@ -82,7 +84,6 @@ def get_bills(db: Session = Depends(get_db)):
     bills = db.query(Bill).all()
     res = []
     for b in bills:
-        import json
         res.append({
             "id": b.id,
             "customer_name": b.customer_name,
@@ -94,7 +95,6 @@ def get_bills(db: Session = Depends(get_db)):
 
 @router.post("/bills")
 def create_bill(data: dict, db: Session = Depends(get_db)):
-    import json
     customer_name = data.get("customer_name", "Cash Customer")
     items = data.get("items", [])
     total = float(data.get("total", 0))
@@ -130,6 +130,5 @@ def reset_demo(db: Session = Depends(get_db)):
     db.query(Ledger).delete()
     db.query(Order).delete()
     db.commit()
-    # Re-add just one sample product for the UI to be happy
     seed_database()
     return {"status": "reset_success"}
