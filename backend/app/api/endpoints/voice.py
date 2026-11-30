@@ -59,26 +59,30 @@ async def ai_parse_voice(req: VoiceParseRequest):
 
         # Check if product is mentioned
         if name.lower() in text or (h_name and h_name in text):
-            # Try to find a number right before or after the product name in the raw text
-            # e.g., "20 ki chini" -> pattern: (\d+).*?chini or chini.*?(\d+)
-            pattern = rf'(\d+)\s*(?:ki|ka|ke|rs|rupees)?\s*(?:{name.lower()}|{h_name})'
-            match = re.search(pattern, text)
-            if not match:
-                pattern2 = rf'(?:{name.lower()}|{h_name})\s*(?:wala|ke)?\s*(\d+)'
-                match = re.search(pattern2, text)
+            # Improved detection: distinguish between Price (e.g. 20 ki chini) and Quantity (e.g. 2kg chini)
+            # Match Quantity: "2 kg chini"
+            qty_pattern = rf'(\d+(?:\.\d+)?)\s*(?:kg|gram|g|ltr|litre|packet|piece|pc)?\s*(?:{name.lower()}|{h_name})'
+            qty_match = re.search(qty_pattern, text)
 
-            price = 40.0
-            if match:
-                price = float(match.group(1))
-            else:
-                price = float(p.get("price", 40))
+            # Match Price: "20 ki chini"
+            price_pattern = rf'(\d+)\s*(?:ki|ka|ke|rs|rupees)\s*(?:{name.lower()}|{h_name})'
+            price_match = re.search(price_pattern, text)
 
             unit_price = float(p.get("price", 50))
-            qty = round(price / unit_price, 2) if unit_price > 0 else 1.0
+
+            if qty_match:
+                qty = float(qty_match.group(1))
+                price = qty * unit_price
+            elif price_match:
+                price = float(price_match.group(1))
+                qty = round(price / unit_price, 2)
+            else:
+                price = unit_price
+                qty = 1.0
 
             extracted_items.append({
                 "name": name,
-                "qty": qty if qty > 0 else 1.0,
+                "qty": qty,
                 "unit": p.get("unit", "kg"),
                 "price": price
             })
