@@ -6,6 +6,13 @@ Voice-first inventory, multi-item billing, GST/discount receipts, and Udhaar Kha
 - **Frontend**: React 18 + Vite + Tailwind CSS (`frontend/client`) with PWA support, `localStorage` shop-scoped persistence, and an offline mutation sync queue.
 - **Backend**: FastAPI (`backend/app/main.py` locally, `api/index.py` on Vercel) with Pydantic validation, PBKDF2 password hashing, Supabase persistence (with full offline/mock fallbacks), and deterministic Hindi/Hinglish/English NLU + Gemini fallback.
 
+## Quick Start (One-Command Docker)
+Starts both the FastAPI backend (`8000`) and Vite React frontend (`3000`) with zero required API keys or `.env` file:
+```bash
+docker compose up --build
+```
+Then open **http://localhost:3000** in your browser.
+
 ## Local Development
 
 ### 1. Environment Variables

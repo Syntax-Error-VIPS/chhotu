@@ -13,7 +13,8 @@ export default function AuthScreen({
   signupInput,
   setSignupInput,
   onLogin,
-  onSignup
+  onSignup,
+  onDemoLogin
 }) {
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
   const inputCls = isDarkMode
@@ -132,6 +133,15 @@ export default function AuthScreen({
           >
             {authMode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
+          {authMode === 'login' && onDemoLogin && (
+            <button
+              type="button"
+              onClick={onDemoLogin}
+              className={`w-full py-2.5 rounded-xl font-bold text-xs border transition-all ${isDarkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-400' : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-500 hover:bg-amber-50'}`}
+            >
+              Instant Demo Store (One-Click)
+            </button>
+          )}
         </form>
 
         <div className="flex items-center justify-between pt-1">

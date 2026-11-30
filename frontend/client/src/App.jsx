@@ -921,6 +921,12 @@ export default function App() {
         setSignupInput={setSignupInput}
         onLogin={handleLogin}
         onSignup={handleSignup}
+        onDemoLogin={() => {
+          const { password: _omit, ...safeDemo } = DEFAULT_USER;
+          setCurrentUser(safeDemo);
+          setIsLoggedIn(true);
+          notifySuccess(`Welcome to ${safeDemo.shopName}!`);
+        }}
       />
     );
   }
