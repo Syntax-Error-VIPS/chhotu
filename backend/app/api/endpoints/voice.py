@@ -1,6 +1,6 @@
 import json
 import os
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from app.schemas.voice import VoiceParseRequest, ParseResponse
 from app.services.gemini_service import call_gemini_async
 from app.core.config import settings
