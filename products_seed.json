@@ -1,0 +1,67 @@
+[
+  {
+    "id": 1,
+    "name": "Kurkure",
+    "hindi_name": "कुरकुरे",
+    "aliases": "kurkure,namkeen,kurkure packet",
+    "price": 20.0,
+    "unit": "packet",
+    "stock": 11.0,
+    "alert_threshold": 10.0,
+    "expiry": "2026-06-15",
+    "sales_velocity": 3.5,
+    "embedding": [0.12, -0.45, 0.78]
+  },
+  {
+    "id": 2,
+    "name": "Sugar",
+    "hindi_name": "चीनी / शक्कर",
+    "aliases": "sugar,cheeni,shakkar,chini",
+    "price": 50.0,
+    "unit": "kg",
+    "stock": 25.0,
+    "alert_threshold": 5.0,
+    "expiry": "2027-01-01",
+    "sales_velocity": 2.0,
+    "embedding": [0.34, -0.12, 0.56]
+  },
+  {
+    "id": 3,
+    "name": "Atta",
+    "hindi_name": "आटा",
+    "aliases": "atta,gehu,flour",
+    "price": 48.0,
+    "unit": "kg",
+    "stock": 40.0,
+    "alert_threshold": 10.0,
+    "expiry": "2026-08-10",
+    "sales_velocity": 4.0,
+    "embedding": [0.55, 0.23, -0.11]
+  },
+  {
+    "id": 4,
+    "name": "Cooking Oil",
+    "hindi_name": "तेल",
+    "aliases": "oil,tel,sarso oil,refined",
+    "price": 140.0,
+    "unit": "litre",
+    "stock": 8.0,
+    "alert_threshold": 5.0,
+    "expiry": "2026-12-20",
+    "sales_velocity": 1.5,
+    "embedding": [-0.22, 0.67, 0.34]
+  },
+  {
+    "id": 5,
+    "name": "Salt",
+    "hindi_name": "नमक",
+    "aliases": "salt,namak,noon",
+    "price": 25.0,
+    "unit": "packet",
+    "stock": 30.0,
+    "alert_threshold": 10.0,
+    "expiry": "2028-01-01",
+    "sales_velocity": 3.0,
+    "embedding": [0.45, 0.11, -0.33]
+  }
+]

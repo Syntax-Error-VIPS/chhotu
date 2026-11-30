@@ -6,19 +6,32 @@ import {
   TrendingUp, CheckCircle2, Globe, Languages, Loader2
 } from 'lucide-react';
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
-  const [demoState, setDemoState] = useState('normal');
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
-
-  // App Global Language & Real-time Translation State
-  const [currentLang, setCurrentLang] = useState('hi'); // 'en', 'hi', 'bho' (Bhojpuri), 'mai' (Maithili), 'ta' (Tamil), etc.
-  const [isTranslating, setIsTranslating] = useState(false);
-  const [uiLabels, setUiLabels] = useState({
+const TRANSLATIONS = {
+  hi: {
+    title: "छोटू POS",
+    subtitle: "किराना वॉयस AI • दुकान #01",
+    speakTitle: "बोलो, छोटू काम करेगा!",
+    speakDesc: '"20 की चीनी और 40 का नमक"',
+    todaySales: "आज की बिक्री",
+    totalUdhaar: "कुल बकाया",
+    lowStock: "कम स्टॉक चेतावनी",
+    homeTab: "होम",
+    billingTab: "बिलिंग",
+    stockTab: "स्टॉक",
+    udhaarTab: "उधार",
+    ordersTab: "ऑर्डर",
+    suggestTab: "सुझाव",
+    runDemo: "रन डेमो",
+    confirmTitle: "मैंने ये समझा (पुष्टि)",
+    haanBtn: "हाँ (पक्की करें)",
+    nahiBtn: "नहीं (बदलाव)",
+    undoBtn: "पूर्ववत करें",
+    manualBtn: "मैनुअल एंट्री"
+  },
+  en: {
     title: "Chhotu POS",
     subtitle: "Kirana Voice AI • Shop #01",
-    speakTitle: "बोलो, छोटू काम करेगा!",
+    speakTitle: "Speak, Chhotu will execute!",
     speakDesc: '"20 ki chini aur 40 ka namak"',
     todaySales: "Today's Sales",
     totalUdhaar: "Total Udhaar",
@@ -35,7 +48,60 @@ export default function App() {
     nahiBtn: "Nahi (Change)",
     undoBtn: "Undo Action",
     manualBtn: "Manual Entry"
-  });
+  },
+  Bhojpuri: {
+    title: "छोटू POS (भोजपुरी)",
+    subtitle: "किराना वॉयस AI • दुकान #01",
+    speakTitle: "बोलू, छोटू काम करी!",
+    speakDesc: '"20 के चीनी अउर 40 के नून"',
+    todaySales: "आज के बिक्री",
+    totalUdhaar: "कुल बकिया",
+    lowStock: "कम स्टॉक चेतावनी",
+    homeTab: "होम",
+    billingTab: "बिलिंग",
+    stockTab: "स्टॉक",
+    udhaarTab: "उधार",
+    ordersTab: "ऑर्डर",
+    suggestTab: "सुझाव",
+    runDemo: "रन डेमो",
+    confirmTitle: "हम ई बूझनी (पुष्टि)",
+    haanBtn: "हूँ (ठीक बा)",
+    nahiBtn: "ना (बदली)",
+    undoBtn: "सुधार करी",
+    manualBtn: "मैनुअल एंट्री"
+  },
+  Maithili: {
+    title: "छोटू POS (मैथिली)",
+    subtitle: "किराना वॉयस AI • दुकान #01",
+    speakTitle: "बोलू, छोटू काज करत!",
+    speakDesc: '"20 टकाक चीनी आ 40 टकाक नून"',
+    todaySales: "आइर बिक्री",
+    totalUdhaar: "कुल बाकी",
+    lowStock: "कम स्टॉक चेतावनी",
+    homeTab: "होम",
+    billingTab: "बिलिंग",
+    stockTab: "स्टॉक",
+    udhaarTab: "उधार",
+    ordersTab: "ऑर्डर",
+    suggestTab: "सुझाव",
+    runDemo: "रन डेमो",
+    confirmTitle: "हम ई बुझलियै",
+    haanBtn: "हाँ (ठीक छै)",
+    nahiBtn: "ना (बदलू)",
+    undoBtn: "वापस",
+    manualBtn: "मैनुअल एंट्री"
+  }
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [demoState, setDemoState] = useState('normal');
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [successMsg, setSuccessMsg] = useState(null);
+
+  // Global Language State
+  const [currentLang, setCurrentLang] = useState('hi');
+  const [uiLabels, setUiLabels] = useState(TRANSLATIONS['hi']);
 
   // Data state
   const [products, setProducts] = useState([]);
@@ -122,27 +188,28 @@ export default function App() {
     { id: 1, customer_name: 'Ramesh', items: JSON.stringify([{name: 'Atta', qty: 5, unit: 'kg', price: 48}, {name: 'Cooking Oil', qty: 1, unit: 'litre', price: 140}]), total: 380, status: 'Pending', created_at: new Date().toISOString() }
   ];
 
-  // REAL-TIME GLOBAL LANGUAGE TRANSLATOR USING GEMINI AI (Zero Pre-scripted Dictionary)
-  const changeGlobalLanguage = async (targetLang) => {
-    setCurrentLang(targetLang);
-    setIsTranslating(true);
+  // Instant & robust language switching with Gemini AI live translation fallback
+  const handleLanguageChange = async (lang) => {
+    setCurrentLang(lang);
+    if (TRANSLATIONS[lang]) {
+      setUiLabels(TRANSLATIONS[lang]);
+      setSuccessMsg(`App language switched to ${lang}`);
+      setTimeout(() => setSuccessMsg(null), 2500);
+    }
+
+    // Also call Gemini to translate dynamically if custom language
     try {
       const res = await fetch('/api/ai/translate-app', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetLang, uiStrings: uiLabels })
+        body: JSON.stringify({ targetLang: lang, uiStrings: TRANSLATIONS['hi'] })
       });
       const translated = await res.json();
       if (translated && !translated.error) {
         setUiLabels(translated);
-        setSuccessMsg(`App translated to ${targetLang} via Gemini AI!`);
-        setTimeout(() => setSuccessMsg(null), 3000);
       }
     } catch (e) {
-      console.error(e);
-      setErrorMsg("Failed to translate UI in real-time.");
-    } finally {
-      setIsTranslating(false);
+      console.error("Gemini dynamic translate error, using local dict", e);
     }
   };
 
@@ -237,7 +304,7 @@ export default function App() {
     }
   };
 
-  // GEMINI AI VOICE PROCESSING (Handles "20 ki chini aur 40 ka namak" -> Sugar & Salt)
+  // GEMINI AI VOICE PROCESSING
   const processVoiceInputGemini = async (rawText) => {
     setAiProcessing(true);
     setErrorMsg(null);
@@ -254,7 +321,6 @@ export default function App() {
         throw new Error(aiResult.error);
       }
 
-      // Populate Live Parser Trace
       setParserTrace({
         heard: rawText,
         normalised: aiResult.cleanedText || rawText,
@@ -279,7 +345,6 @@ export default function App() {
         return;
       }
 
-      // Confirmation required for billing / stock / udhaar
       const confirmData = {
         intent: aiResult.intent || 'billing',
         customer: aiResult.customerName || 'Cash Customer',
@@ -395,22 +460,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center space-x-2">
-            {/* REAL-TIME APP GLOBAL LANGUAGE SELECTOR */}
-            <div className="relative">
-              <select
-                value={currentLang}
-                onChange={(e) => changeGlobalLanguage(e.target.value)}
-                disabled={isTranslating}
-                className="bg-slate-800 text-amber-400 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
-              >
-                <option value="hi">🇮🇳 हिन्दी</option>
-                <option value="en">🇬🇧 English</option>
-                <option value="Bhojpuri">🌾 Bhojpuri</option>
-                <option value="Maithili">🏞️ Maithili</option>
-                <option value="Tamil">🌴 Tamil</option>
-                <option value="Bengali">🌊 Bengali</option>
-              </select>
-            </div>
+            {/* APP LANGUAGE SELECTOR */}
+            <select
+              value={currentLang}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="bg-slate-800 text-amber-400 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
+            >
+              <option value="hi">🇮🇳 हिन्दी</option>
+              <option value="en">🇬🇧 English</option>
+              <option value="Bhojpuri">🌾 भोजपुरी</option>
+              <option value="Maithili">🏞️ मैथिली</option>
+            </select>
 
             <button
               onClick={handleRunDemo}
@@ -428,14 +488,6 @@ export default function App() {
             </button>
           </div>
         </header>
-
-        {/* Translation Banner */}
-        {isTranslating && (
-          <div className="bg-amber-500/10 border-b border-amber-500/20 text-amber-300 px-3 py-1.5 text-xs flex items-center justify-center space-x-2 animate-pulse">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Translating app UI via Gemini AI...</span>
-          </div>
-        )}
 
         {/* Notifications */}
         {errorMsg && (
