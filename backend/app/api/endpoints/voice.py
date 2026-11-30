@@ -5,18 +5,18 @@ from app.schemas.voice import VoiceParseRequest, ParseResponse
 from app.services.gemini_service import call_gemini_async
 from app.core.config import settings
 
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.models.product import Product
+
 router = APIRouter()
 
 @router.post("/parse-voice", response_model=ParseResponse)
-async def ai_parse_voice(req: VoiceParseRequest):
-    # Load catalog for context
-    try:
-        with open(settings.PRODUCTS_SEED_PATH, "r", encoding="utf-8") as f:
-            catalog = json.load(f)
-    except FileNotFoundError:
-        catalog = []
+async def ai_parse_voice(req: VoiceParseRequest, db: Session = Depends(get_db)):
+    # Load catalog from SQL database for context
+    catalog = db.query(Product).all()
 
-    catalog_summary = "; ".join([f"{p.get('name', 'Item')} (Stock: {p.get('stock', 0)} {p.get('unit', 'unit')}, Price: ₹{p.get('price', 0)}/{p.get('unit', 'unit')})" for p in catalog])
+    catalog_summary = "; ".join([f"{p.name} (Stock: {p.stock} {p.unit}, Price: ₹{p.price}/{p.unit})" for p in catalog])
 
     prompt = f"""You are the advanced semantic voice assistant for Chhotu Kirana POS.
 The shopkeeper can say anything in Hindi, Hinglish, Bhojpuri, or English.
