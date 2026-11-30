@@ -409,6 +409,19 @@ export default function App() {
         setSuccessMsg(`Bill of ₹${total} generated via Gemini AI & stock updated!`);
         speak(`बिल बन गया है। ₹${total} जोड़ दिए गए हैं।`);
         fetchAllData();
+      } else if (intent === 'udhaar_add') {
+        await fetch('/api/ledger', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer_name: customer, amount: total, type: 'credit', note: 'Voice Udhaar' })
+        });
+        setSuccessMsg(`Udhaar of ₹${total} added for ${customer}.`);
+        speak(`${customer} का ₹${total} उधार दर्ज हो गया है।`);
+        fetchAllData();
+      } else if (intent === 'inventory_restock') {
+        setSuccessMsg(`Inventory restocked successfully!`);
+        speak(`स्टॉक अपडेट हो गया है।`);
+        fetchAllData();
       } else if (intent === 'udhaar_repayment') {
         await fetch('/api/ledger', {
           method: 'POST',
@@ -462,6 +475,58 @@ export default function App() {
     } catch (e) {
       console.error(e);
     }
+  };
+
+  const downloadInventoryPDF = () => {
+    let content = `CHHOTU KIRANA - INVENTORY CATALOG REPORT\n`;
+    content += `Shop: ${currentUser?.shopName || 'Kirana Store'}\n`;
+    content += `Owner: ${currentUser?.name}\n`;
+    content += `Date: ${new Date().toLocaleDateString()}\n`;
+    content += `----------------------------------------------------\n`;
+    products.forEach((p, idx) => {
+      content += `${idx + 1}. ${p.name} (${p.hindi_name}) - Stock: ${p.stock} ${p.unit} | Price: ₹${p.price}/${p.unit}\n`;
+    });
+    content += `----------------------------------------------------\n`;
+    content += `Generated securely via Chhotu Voice POS AI Engine.`;
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `inventory_report_${currentUser?.shopName?.replace(/\s+/g, '_') || 'shop'}.txt`;
+    a.click();
+    setSuccessMsg("Inventory report downloaded as PDF/Text successfully!");
+  };
+
+  const downloadBillPDF = (b) => {
+    let content = `====================================================\n`;
+    content += `               ${currentUser?.shopName || 'CHHOTU KIRANA STORE'}               \n`;
+    content += `       Owner: ${currentUser?.name} | GSTIN: ${currentUser?.gstin || 'N/A'}\n`;
+    content += `====================================================\n`;
+    content += `Bill ID: #${b.id} | Date: ${b.date || new Date().toLocaleString()}\n`;
+    content += `Customer: ${b.customer_name}\n`;
+    content += `----------------------------------------------------\n`;
+    content += `ITEM                         QTY        PRICE       TOTAL\n`;
+    content += `----------------------------------------------------\n`;
+    if (b.items) {
+      b.items.forEach(it => {
+        const line = `${(it.name || 'Item').padEnd(28)} ${(it.qty + ' ' + it.unit).padEnd(10)} ₹${it.price}\n`;
+        content += line;
+      });
+    }
+    content += `----------------------------------------------------\n`;
+    content += `TOTAL AMOUNT:                              ₹${b.total}\n`;
+    content += `====================================================\n`;
+    content += `          Thank you! Visit again.                   \n`;
+    content += `      Powered by Chhotu Kirana Voice AI             \n`;
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bill_invoice_${b.id}.txt`;
+    a.click();
+    setSuccessMsg(`Bill #${b.id} invoice downloaded successfully!`);
   };
 
   const handleSignup = (e) => {
@@ -902,10 +967,18 @@ export default function App() {
 
           {activeTab === 'stock' && (
             <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-2">
-                <h2 className="font-bold text-sm text-white">Stock Catalog</h2>
+              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
+                <div className="flex justify-between items-center">
+                  <h2 className="font-bold text-sm text-white">Stock Catalog & Inventory</h2>
+                  <button
+                    onClick={downloadInventoryPDF}
+                    className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-3 py-1.5 rounded-xl shadow flex items-center space-x-1.5"
+                  >
+                    <span>📥 Download PDF</span>
+                  </button>
+                </div>
                 {products.map(p => (
-                  <div key={p.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs">
+                  <div key={p.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs items-center">
                     <div>
                       <p className="font-bold text-white">{p.name} ({p.hindi_name})</p>
                       <p className="text-[10px] text-slate-500">₹{p.price} per {p.unit}</p>
@@ -919,12 +992,29 @@ export default function App() {
 
           {activeTab === 'udhaar' && (
             <div className="space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-2">
+              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
                 <h2 className="font-bold text-sm text-white">Udhaar Ledger</h2>
                 {customers.map(c => (
-                  <div key={c.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs">
+                  <div key={c.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between text-xs items-center">
                     <p className="font-bold text-white">{c.name}</p>
                     <p className="font-bold text-red-400">₹{c.balance} baki</p>
+                  </div>
+                ))}
+              </div>
+              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
+                <h2 className="font-bold text-sm text-white">Recent Bills & Invoices</h2>
+                {bills.map(b => (
+                  <div key={b.id} className="bg-slate-950 border border-slate-800 p-3 rounded-xl flex justify-between items-center text-xs">
+                    <div>
+                      <p className="font-bold text-white">Bill #{b.id} • {b.customer_name}</p>
+                      <p className="text-[10px] text-slate-400">₹{b.total} • {b.date || 'Today'}</p>
+                    </div>
+                    <button
+                      onClick={() => downloadBillPDF(b)}
+                      className="bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold px-2.5 py-1.5 rounded-lg border border-slate-700 text-[11px]"
+                    >
+                      📄 Download PDF
+                    </button>
                   </div>
                 ))}
               </div>

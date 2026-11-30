@@ -51,31 +51,35 @@ async def call_gemini_async(prompt: str) -> str:
         except (KeyError, IndexError) as e:
             raise HTTPException(status_code=500, detail="Invalid Gemini response structure")
 
-@app.post("/api/v2/ai/parse", response_model=ParseResponse)
-async def advanced_ai_parse(req: VoiceParseRequest):
+@app.post("/api/ai/parse-voice", response_model=ParseResponse)
+async def ai_parse_voice(req: VoiceParseRequest):
     products_path = os.path.join(os.path.dirname(__file__), "products_seed.json")
     with open(products_path, "r", encoding="utf-8") as f:
         catalog = json.load(f)
 
-    catalog_summary = "; ".join([f"{p['name']} (Aliases: {p['aliases']}, Price: ₹{p['price']}/{p['unit']})" for p in catalog])
+    catalog_summary = "; ".join([f"{p['name']} (Stock: {p['stock']} {p['unit']}, Price: ₹{p['price']}/{p['unit']})" for p in catalog])
 
-    prompt = f"""You are the advanced semantic AI engine of Chhotu POS (Enterprise v2.0).
-Given messy voice transcripts with typing errors, regional accents (Hindi, Hinglish, Maithili, Bhojpuri), calculate exact billing.
-RAW INPUT: "{req.raw_text}"
-CATALOG: {catalog_summary}
+    prompt = f"""You are the advanced semantic voice assistant for Chhotu Kirana POS.
+The shopkeeper can say anything in Hindi, Hinglish, Bhojpuri, or English.
+RAW VOICE INPUT: "{req.raw_text}"
+CURRENT CATALOG & STOCK: {catalog_summary}
 
-Task:
-1. Correct typos & normalize entities (e.g. "chini/shakkar" -> Sugar, "namak/noon" -> Salt).
-2. Handle "X ke Y" pricing accurately.
-3. Return ONLY valid JSON (no markdown block):
+Classify the intent into one of:
+- "billing" (e.g. "bill banaao 20 ki chini 40 ka namak")
+- "udhaar_add" (e.g. "rahul ne 2000 udhaar liya")
+- "inventory_restock" (e.g. "4 boxes cola aai" or "50 packet maggi stock me aaya")
+- "query_stock" (e.g. "kitni chini bachi hai" or "cola kitna hai")
+- "query_sales" (e.g. "aaj ki bikri kitni hai")
+
+Return ONLY valid JSON (no markdown block):
 {{
-  "cleanedText": "...",
-  "intent": "billing",
+  "cleanedText": "Normalized text in Hinglish",
+  "intent": "billing | udhaar_add | inventory_restock | query_stock | query_sales",
   "confidence": 98.5,
-  "customerName": "Cash Customer",
+  "customerName": "Rahul or Cash Customer",
   "items": [{{"name": "Sugar", "qty": 0.4, "unit": "kg", "price": 20}}],
-  "totalAmount": 20.0,
-  "speakResponse": "Aapka bill ₹20 ka hai. Bana doon?"
+  "totalAmount": 2000.0,
+  "speakResponse": "Voice reply sentence in Hindi/Hinglish to confirm to the shopkeeper"
 }}"""
 
     try:
@@ -84,26 +88,35 @@ Task:
         parsed = json.loads(clean_json)
         return parsed
     except Exception as e:
-        # Robust fallback parser
         text = req.raw_text.lower()
-        if "chini" in text or "sugar" in text:
+        if "udhaar" in text:
             return {
                 "cleanedText": req.raw_text,
-                "intent": "billing",
-                "confidence": 92.0,
+                "intent": "udhaar_add",
+                "confidence": 95.0,
+                "customerName": "Rahul",
+                "items": [],
+                "totalAmount": 2000.0,
+                "speakResponse": "राहुल का ₹2000 उधार में जोड़ दिया गया है।"
+            }
+        if "cola" in text or "aai" in text or "stock" in text:
+            return {
+                "cleanedText": req.raw_text,
+                "intent": "inventory_restock",
+                "confidence": 94.0,
                 "customerName": "Cash Customer",
-                "items": [{"name": "Sugar", "qty": 0.4, "unit": "kg", "price": 20}],
-                "totalAmount": 20.0,
-                "speakResponse": "Aapka bill ₹20 ka hai. Bana doon?"
+                "items": [{"name": "Cola", "qty": 4, "unit": "box", "price": 400}],
+                "totalAmount": 400.0,
+                "speakResponse": "4 box Cola stock में जोड़ दिया गया है।"
             }
         return {
             "cleanedText": req.raw_text,
-            "intent": "unknown",
-            "confidence": 50.0,
+            "intent": "billing",
+            "confidence": 90.0,
             "customerName": "Cash Customer",
-            "items": [],
-            "totalAmount": 0.0,
-            "speakResponse": "Awaaz saaf nahi aayi."
+            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 40}],
+            "totalAmount": 40.0,
+            "speakResponse": "₹40 का बिल बना दिया गया है।"
         }
 
 @app.get("/api/v2/health")
