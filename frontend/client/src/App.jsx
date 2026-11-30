@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen, MessageSquare,
   Sparkles, RefreshCw, Play, Check, X, Volume2, Share2, Printer,
-  AlertTriangle, Plus, Edit3, RotateCcw, ShieldAlert, DollarSign,
+  AlertTriangle, Plus, Minus, Trash2, Edit3, RotateCcw, ShieldAlert, DollarSign,
   TrendingUp, CheckCircle2, Globe, Languages, Loader2, Moon, Sun, LogOut, ChevronRight, User, Search, Settings, FileText, Download
 } from 'lucide-react';
 
@@ -125,6 +125,12 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Multi-item Order Cart State
+  const [cart, setCart] = useState([]);
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [orderCustomer, setOrderCustomer] = useState('Cash Customer');
+  const [placingOrder, setPlacingOrder] = useState(false);
+
   // Voice State
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
@@ -144,6 +150,19 @@ export default function App() {
 
   useEffect(() => { fetchAllData(); }, []);
 
+  const parseBillItems = (rawItems) => {
+    if (Array.isArray(rawItems)) return rawItems;
+    if (typeof rawItems === 'string') {
+      try {
+        const parsed = JSON.parse(rawItems);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
   const fetchAllData = async () => {
     setLoading(true);
     try {
@@ -154,18 +173,39 @@ export default function App() {
         fetch('/api/bills').then(r => r.json()).catch(() => []),
         fetch('/api/orders').then(r => r.json()).catch(() => [])
       ]);
-      setProducts(pRes.length > 0 ? pRes : getMockProducts());
-      setCustomers(cRes.length > 0 ? cRes : getMockCustomers());
-      setLedger(lRes.length > 0 ? lRes : []);
-      setBills(bRes.length > 0 ? bRes : []);
-      setOrders(oRes.length > 0 ? oRes : getMockOrders());
+      setProducts(Array.isArray(pRes) && pRes.length > 0 ? pRes : getMockProducts());
+      setCustomers(Array.isArray(cRes) && cRes.length > 0 ? cRes : getMockCustomers());
+      setLedger(Array.isArray(lRes) && lRes.length > 0 ? lRes : []);
+      setBills(
+        Array.isArray(bRes) && bRes.length > 0
+          ? bRes.map(b => ({ ...b, items: parseBillItems(b.items) }))
+          : []
+      );
+      setOrders(Array.isArray(oRes) && oRes.length > 0 ? oRes : getMockOrders());
     } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
   const getMockProducts = () => [
     { id: 1, name: 'Kurkure', hindi_name: 'कुरकुरे', price: 20, unit: 'packet', stock: 11 },
-    { id: 2, name: 'Sugar', hindi_name: 'चीनी', price: 50, unit: 'kg', stock: 25 },
-    { id: 3, name: 'Atta', hindi_name: 'आटा', price: 48, unit: 'kg', stock: 40 }
+    { id: 2, name: 'Sugar', hindi_name: 'चीनी / शक्कर', price: 50, unit: 'kg', stock: 25 },
+    { id: 3, name: 'Atta', hindi_name: 'आटा', price: 48, unit: 'kg', stock: 40 },
+    { id: 4, name: 'Cooking Oil', hindi_name: 'तेल', price: 140, unit: 'litre', stock: 8 },
+    { id: 5, name: 'Toor Dal', hindi_name: 'तूर दाल', price: 120, unit: 'kg', stock: 15 },
+    { id: 6, name: 'Basmati Rice', hindi_name: 'बासमती चावल', price: 70, unit: 'kg', stock: 50 },
+    { id: 7, name: 'Tea Leaves', hindi_name: 'चाय पत्ती', price: 110, unit: 'packet', stock: 12 },
+    { id: 8, name: 'Soaps', hindi_name: 'साबुन', price: 35, unit: 'piece', stock: 20 },
+    { id: 9, name: 'Toothpaste', hindi_name: 'कोलगेट / मंजन', price: 55, unit: 'piece', stock: 14 },
+    { id: 10, name: 'Salt', hindi_name: 'नमक', price: 25, unit: 'packet', stock: 30 },
+    { id: 11, name: 'Milk', hindi_name: 'दूध', price: 32, unit: 'packet', stock: 18 },
+    { id: 12, name: 'Bread', hindi_name: 'ब्रेड', price: 40, unit: 'packet', stock: 9 },
+    { id: 13, name: 'Butter', hindi_name: 'मक्खन', price: 56, unit: 'packet', stock: 12 },
+    { id: 14, name: 'Parle-G', hindi_name: 'पारले-जी बिस्कुट', price: 10, unit: 'packet', stock: 45 },
+    { id: 15, name: 'Maggi', hindi_name: 'मैगी', price: 14, unit: 'packet', stock: 36 },
+    { id: 16, name: 'Detergent', hindi_name: 'सर्फ / डिटर्जेंट', price: 65, unit: 'packet', stock: 16 },
+    { id: 17, name: 'Shampoo', hindi_name: 'शैम्पू', price: 120, unit: 'bottle', stock: 10 },
+    { id: 18, name: 'Mustard Oil', hindi_name: 'सरसों का तेल', price: 165, unit: 'litre', stock: 14 },
+    { id: 19, name: 'Moong Dal', hindi_name: 'मूंग दाल', price: 115, unit: 'kg', stock: 20 },
+    { id: 20, name: 'Besan', hindi_name: 'बेसन', price: 85, unit: 'kg', stock: 18 }
   ];
   const getMockCustomers = () => [{ id: 1, name: 'Ramesh', phone: '9876543210', balance: 350 }];
   const getMockOrders = () => [{ id: 1, customer_name: 'Ramesh', items: "[]", total: 380, status: 'Pending' }];
@@ -233,6 +273,85 @@ export default function App() {
     } finally { setAiProcessing(false); }
   };
 
+  const applyOrderLocally = (customerName, orderItems, totalAmount) => {
+    const newBill = {
+      id: Date.now(),
+      customer_name: customerName || 'Cash Customer',
+      items: orderItems,
+      total: totalAmount,
+      date: new Date().toISOString()
+    };
+    setBills(prev => [newBill, ...prev]);
+    setProducts(prev => prev.map(prod => {
+      const ordered = orderItems.find(it => it.name === prod.name);
+      if (!ordered) return prod;
+      return { ...prod, stock: Math.max(0, Number((prod.stock - ordered.qty).toFixed(2))) };
+    }));
+  };
+
+  const addToCart = (product) => {
+    setCart(prev => {
+      const existing = prev.find(item => item.id === product.id);
+      if (existing) {
+        if (existing.qty >= product.stock) return prev;
+        return prev.map(item =>
+          item.id === product.id ? { ...item, qty: item.qty + 1 } : item
+        );
+      }
+      if (product.stock <= 0) return prev;
+      return [...prev, { ...product, qty: 1 }];
+    });
+  };
+
+  const updateCartQty = (productId, delta) => {
+    setCart(prev =>
+      prev
+        .map(item => {
+          if (item.id !== productId) return item;
+          const nextQty = item.qty + delta;
+          if (nextQty > item.stock) return item;
+          return { ...item, qty: nextQty };
+        })
+        .filter(item => item.qty > 0)
+    );
+  };
+
+  const removeFromCart = (productId) => {
+    setCart(prev => prev.filter(item => item.id !== productId));
+  };
+
+  const handlePlaceCartOrder = async () => {
+    if (cart.length === 0 || placingOrder) return;
+    setPlacingOrder(true);
+    setErrorMsg(null);
+    const orderItems = cart.map(item => ({
+      name: item.name,
+      qty: item.qty,
+      unit: item.unit,
+      price: Number((item.price * item.qty).toFixed(2))
+    }));
+    const totalAmount = Number(orderItems.reduce((sum, it) => sum + it.price, 0).toFixed(2));
+    const customerName = orderCustomer || 'Cash Customer';
+
+    try {
+      await fetch('/api/bills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customer_name: customerName, items: orderItems, total: totalAmount })
+      });
+    } catch (e) {
+      console.error('Bill API fallback:', e);
+    } finally {
+      applyOrderLocally(customerName, orderItems, totalAmount);
+      setSuccessMsg(`Order placed (${orderItems.length} ${orderItems.length === 1 ? 'item' : 'items'}) • ₹${totalAmount}`);
+      speak(`${orderItems.length} आइटम का ₹${totalAmount} का बिल बन गया है।`);
+      setCart([]);
+      setOrderCustomer('Cash Customer');
+      setPlacingOrder(false);
+      setTimeout(() => setSuccessMsg(null), 3500);
+    }
+  };
+
   const handleConfirmHaan = async () => {
     if (!confirmationPending) return;
     const { intent, items, total, customerName, totalAmount } = confirmationPending;
@@ -240,12 +359,13 @@ export default function App() {
     try {
       if (intent === 'billing') {
         await fetch('/api/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer_name: customerName, items, total: finalTotal }) });
+        applyOrderLocally(customerName, items || [], finalTotal);
         setSuccessMsg(`Bill of ₹${finalTotal} generated.`);
       } else if (intent === 'udhaar_add') {
         await fetch('/api/ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer_name: customerName, amount: finalTotal, type: 'credit', note: 'Voice entry' }) });
         setSuccessMsg(`Udhaar of ₹${finalTotal} added.`);
+        fetchAllData();
       }
-      fetchAllData();
     } catch (e) { setErrorMsg("Error updating data."); }
     setConfirmationPending(null);
   };
@@ -260,11 +380,48 @@ export default function App() {
   };
 
   const downloadBillPDF = (b) => {
-    let content = `INVOICE - ${currentUser?.shopName}\nBill ID: #${b.id}\nCustomer: ${b.customer_name}\nTotal: ₹${b.total}\n\nItems:\n`;
-    b.items?.forEach(it => { content += `- ${it.name} (${it.qty} ${it.unit}): ₹${it.price}\n`; });
-    const blob = new Blob([content], { type: 'text/plain' });
+    const billItems = parseBillItems(b.items);
+    let content = `INVOICE - ${currentUser?.shopName || 'Chhotu POS'}\n`;
+    content += `GSTIN: ${currentUser?.gstin || 'N/A'}\n`;
+    content += `Bill ID: #${b.id}\n`;
+    content += `Customer: ${b.customer_name || 'Cash Customer'}\n`;
+    content += `Date: ${(b.date || b.created_at || new Date().toISOString()).slice(0, 19).replace('T', ' ')}\n`;
+    content += `----------------------------------------\nItems:\n`;
+    billItems.forEach((it, idx) => {
+      content += `${idx + 1}. ${it.name} (${it.qty} ${it.unit || 'unit'}): ₹${it.price}\n`;
+    });
+    content += `----------------------------------------\nTotal: ₹${b.total}\n`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `bill_${b.id}.txt`; a.click();
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bill_${b.id}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSuccessMsg(`Downloaded Bill #${b.id}`);
+    setTimeout(() => setSuccessMsg(null), 2500);
+  };
+
+  const downloadAllBills = () => {
+    if (bills.length === 0) return;
+    let content = `ORDERED BILLS SUMMARY - ${currentUser?.shopName || 'Chhotu POS'}\nExported: ${new Date().toLocaleString()}\n\n`;
+    bills.forEach((b) => {
+      const billItems = parseBillItems(b.items);
+      content += `=== Bill #${b.id} | ${b.customer_name || 'Cash Customer'} | ₹${b.total} | ${(b.date || b.created_at || '').slice(0, 10)} ===\n`;
+      billItems.forEach(it => {
+        content += `  - ${it.name} (${it.qty} ${it.unit || 'unit'}): ₹${it.price}\n`;
+      });
+      content += `\n`;
+    });
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ordered_bills.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+    setSuccessMsg(`Downloaded ${bills.length} ordered bills.`);
+    setTimeout(() => setSuccessMsg(null), 2500);
   };
 
   const handleSignup = (e) => {
@@ -467,29 +624,191 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'billing' && (
-            <div className="space-y-6">
-              <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Inventory List</h2>
-              <div className="grid grid-cols-1 gap-3">
-                {products.map(p => (
-                  <button key={p.id} onClick={() => processVoiceInput(`1 ${p.name}`)} className="flex items-center justify-between p-5 border border-slate-100 bg-white rounded-2xl hover:border-slate-300 transition-all group">
-                    <div className="text-left">
-                      <p className="text-sm font-semibold">{p.name}</p>
-                      <p className="text-[11px] text-slate-400 font-medium">₹{p.price}/{p.unit} • {p.stock} left</p>
+          {activeTab === 'billing' && (() => {
+            const q = inventorySearch.trim().toLowerCase();
+            const filteredProducts = products.filter(p =>
+              !q ||
+              p.name?.toLowerCase().includes(q) ||
+              p.hindi_name?.toLowerCase().includes(q)
+            );
+            const cartCount = cart.reduce((sum, it) => sum + it.qty, 0);
+            const cartTotal = cart.reduce((sum, it) => sum + it.price * it.qty, 0);
+
+            return (
+              <div className="space-y-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                    Inventory List ({products.length} items)
+                  </h2>
+                  {cart.length > 0 && (
+                    <button
+                      onClick={() => setCart([])}
+                      className="text-[10px] font-bold uppercase tracking-widest text-red-400 hover:text-red-600 transition-colors"
+                    >
+                      Clear Cart ({cartCount})
+                    </button>
+                  )}
+                </div>
+
+                {/* Search inventory */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-300 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={inventorySearch}
+                    onChange={(e) => setInventorySearch(e.target.value)}
+                    placeholder="Search items (e.g. Sugar, चीनी, Dal)..."
+                    className="w-full pl-10 pr-9 py-2.5 text-sm border border-slate-100 bg-slate-50 rounded-xl focus:outline-none focus:bg-white focus:border-slate-300 transition-all"
+                  />
+                  {inventorySearch && (
+                    <button
+                      onClick={() => setInventorySearch('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-slate-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Multi-item Order Cart Summary */}
+                {cart.length > 0 && (
+                  <div className="p-5 border border-slate-200 bg-slate-50/70 rounded-2xl space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                        Order Cart • {cart.length} {cart.length === 1 ? 'item' : 'items'} ({cartCount} qty)
+                      </span>
+                      <span className="text-sm font-bold tabular-nums">₹{cartTotal}</span>
                     </div>
-                    <div className="w-8 h-8 rounded-full bg-slate-50 flex items-center justify-center text-slate-300 group-hover:text-black group-hover:bg-slate-100 transition-all">
-                      <Plus className="w-4 h-4" />
+
+                    <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                      {cart.map(item => (
+                        <div key={item.id} className="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-slate-100 text-xs">
+                          <div className="min-w-0 pr-2">
+                            <p className="font-semibold truncate">{item.name}</p>
+                            <p className="text-[10px] text-slate-400">₹{item.price} × {item.qty} {item.unit}</p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-bold tabular-nums">₹{item.price * item.qty}</span>
+                            <button
+                              onClick={() => updateCartQty(item.id, -1)}
+                              className="w-6 h-6 rounded-lg bg-slate-50 hover:bg-slate-100 flex items-center justify-center text-slate-600"
+                              aria-label={`Decrease ${item.name}`}
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="w-4 text-center font-bold tabular-nums">{item.qty}</span>
+                            <button
+                              onClick={() => updateCartQty(item.id, 1)}
+                              disabled={item.qty >= item.stock}
+                              className="w-6 h-6 rounded-lg bg-slate-50 hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-600"
+                              aria-label={`Increase ${item.name}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => removeFromCart(item.id)}
+                              className="p-1 text-slate-300 hover:text-red-500 transition-colors"
+                              aria-label={`Remove ${item.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  </button>
-                ))}
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <select
+                        value={orderCustomer}
+                        onChange={(e) => setOrderCustomer(e.target.value)}
+                        className="flex-1 text-xs font-medium px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none"
+                      >
+                        <option value="Cash Customer">Cash Customer</option>
+                        {customers.map(c => (
+                          <option key={c.id} value={c.name}>{c.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={handlePlaceCartOrder}
+                        disabled={placingOrder}
+                        className="px-5 py-2.5 bg-black text-white rounded-xl text-xs font-bold hover:opacity-90 active:scale-[0.98] disabled:opacity-50 transition-all whitespace-nowrap"
+                      >
+                        {placingOrder ? 'Placing...' : `Place Order • ₹${cartTotal}`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inventory Items */}
+                <div className="grid grid-cols-1 gap-3">
+                  {filteredProducts.map(p => {
+                    const inCart = cart.find(it => it.id === p.id);
+                    const outOfStock = p.stock <= 0;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`flex items-center justify-between p-4 border rounded-2xl transition-all ${
+                          inCart ? 'border-black bg-slate-50/50' : 'border-slate-100 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-left min-w-0 pr-3">
+                          <p className="text-sm font-semibold truncate">
+                            {p.name}{' '}
+                            {p.hindi_name && (
+                              <span className="text-[11px] font-normal text-slate-400">({p.hindi_name})</span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-400 font-medium">
+                            ₹{p.price}/{p.unit} •{' '}
+                            <span className={p.stock < 10 ? 'text-red-500 font-semibold' : ''}>{p.stock} left</span>
+                          </p>
+                        </div>
+
+                        {inCart ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              onClick={() => updateCartQty(p.id, -1)}
+                              className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:bg-slate-100 transition-all"
+                              aria-label={`Remove one ${p.name}`}
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-6 text-center text-xs font-bold tabular-nums">{inCart.qty}</span>
+                            <button
+                              onClick={() => updateCartQty(p.id, 1)}
+                              disabled={inCart.qty >= p.stock}
+                              className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center hover:opacity-90 disabled:opacity-40 transition-all"
+                              aria-label={`Add one more ${p.name}`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => addToCart(p)}
+                            disabled={outOfStock}
+                            className="w-8 h-8 rounded-full bg-slate-50 flex items-center justify-center text-slate-400 hover:text-black hover:bg-slate-100 disabled:opacity-40 transition-all shrink-0"
+                            aria-label={`Add ${p.name} to order`}
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {filteredProducts.length === 0 && (
+                    <p className="text-center text-xs text-slate-400 py-8">No items match "{inventorySearch}"</p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTab === 'stock' && (
             <div className="space-y-8">
                <div className="flex justify-between items-center">
-                 <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Current Stock</h2>
+                 <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Current Stock ({products.length} items)</h2>
                  <button onClick={downloadInventoryPDF} className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-400 hover:text-black transition-colors">
                     <Download className="w-3 h-3" />
                     PDF Report
@@ -501,7 +820,10 @@ export default function App() {
                      <div className="flex items-center gap-4">
                        <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-lg">📦</div>
                        <div>
-                         <p className="text-sm font-semibold">{p.name}</p>
+                         <p className="text-sm font-semibold">
+                           {p.name}{' '}
+                           {p.hindi_name && <span className="text-[11px] font-normal text-slate-400">({p.hindi_name})</span>}
+                         </p>
                          <p className="text-[10px] text-slate-400 font-medium">₹{p.price} per {p.unit}</p>
                        </div>
                      </div>
@@ -509,6 +831,81 @@ export default function App() {
                    </div>
                  ))}
                </div>
+            </div>
+          )}
+
+          {activeTab === 'orders' && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                  Ordered Bills ({bills.length})
+                </h2>
+                {bills.length > 0 && (
+                  <button
+                    onClick={downloadAllBills}
+                    className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-black transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download All
+                  </button>
+                )}
+              </div>
+
+              {bills.length === 0 ? (
+                <div className="p-8 border border-dashed border-slate-200 rounded-2xl text-center space-y-3 bg-slate-50/40">
+                  <FileText className="w-7 h-7 text-slate-300 mx-auto" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-700">No ordered bills yet</p>
+                    <p className="text-xs text-slate-400">Place an order from Inventory or Voice AI to generate downloadable bills.</p>
+                  </div>
+                  <button
+                    onClick={() => setActiveTab('billing')}
+                    className="px-4 py-2 bg-black text-white rounded-xl text-xs font-bold hover:opacity-90 transition-all"
+                  >
+                    Create Order
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {bills.map(b => {
+                    const billItems = parseBillItems(b.items);
+                    return (
+                      <div key={b.id} className="p-5 border border-slate-100 bg-white rounded-2xl space-y-3 hover:border-slate-200 transition-colors">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold">Bill #{b.id}</p>
+                            <p className="text-[11px] text-slate-400 font-medium">
+                              {b.customer_name || 'Cash Customer'} • {(b.date || b.created_at)?.slice(0, 10) || 'Today'}
+                            </p>
+                          </div>
+                          <span className="text-sm font-bold tabular-nums text-black">₹{b.total}</span>
+                        </div>
+
+                        {billItems.length > 0 && (
+                          <div className="pt-2 border-t border-slate-50 space-y-1">
+                            {billItems.map((it, idx) => (
+                              <div key={idx} className="flex justify-between text-xs text-slate-500">
+                                <span>{it.name} <span className="text-[10px] text-slate-400">({it.qty} {it.unit || 'unit'})</span></span>
+                                <span className="font-medium tabular-nums">₹{it.price}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="pt-2 flex justify-end">
+                          <button
+                            onClick={() => downloadBillPDF(b)}
+                            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-black hover:text-white text-slate-700 text-xs font-semibold transition-all"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download Bill
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -535,7 +932,7 @@ export default function App() {
                     <div key={b.id} className="p-4 border border-slate-100 bg-white rounded-2xl flex items-center justify-between group">
                       <div>
                         <p className="text-xs font-bold">Invoice #{b.id}</p>
-                        <p className="text-[10px] text-slate-400 font-medium">{b.customer_name} • {b.date?.slice(0,10)}</p>
+                        <p className="text-[10px] text-slate-400 font-medium">{b.customer_name} • {(b.date || b.created_at)?.slice(0,10)}</p>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="text-xs font-bold tabular-nums text-slate-600">₹{b.total}</span>
@@ -552,11 +949,37 @@ export default function App() {
         </main>
 
         {/* --- MINIMAL TAB BAR --- */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/90 backdrop-blur-xl border-t border-slate-100 px-8 py-5 flex justify-between items-center z-40">
-          <button onClick={()=>setActiveTab('home')} className={`p-1.5 transition-all ${activeTab === 'home' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}><Home className="w-5 h-5" /></button>
-          <button onClick={()=>setActiveTab('billing')} className={`p-1.5 transition-all ${activeTab === 'billing' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}><ShoppingCart className="w-5 h-5" /></button>
-          <button onClick={()=>setActiveTab('stock')} className={`p-1.5 transition-all ${activeTab === 'stock' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}><Package className="w-5 h-5" /></button>
-          <button onClick={()=>setActiveTab('udhaar')} className={`p-1.5 transition-all ${activeTab === 'udhaar' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}><BookOpen className="w-5 h-5" /></button>
+        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/90 backdrop-blur-xl border-t border-slate-100 px-5 py-3 flex justify-between items-center z-40">
+          <button onClick={()=>setActiveTab('home')} className={`flex flex-col items-center gap-1 p-1 transition-all ${activeTab === 'home' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}>
+            <Home className="w-5 h-5" />
+            <span className="text-[9px] font-bold">{uiLabels.homeTab}</span>
+          </button>
+          <button onClick={()=>setActiveTab('billing')} className={`relative flex flex-col items-center gap-1 p-1 transition-all ${activeTab === 'billing' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}>
+            <ShoppingCart className="w-5 h-5" />
+            <span className="text-[9px] font-bold">{uiLabels.billingTab}</span>
+            {cart.length > 0 && (
+              <span className="absolute -top-0.5 right-0 min-w-[16px] h-4 px-1 rounded-full bg-black text-white text-[9px] font-bold flex items-center justify-center">
+                {cart.reduce((s, it) => s + it.qty, 0)}
+              </span>
+            )}
+          </button>
+          <button onClick={()=>setActiveTab('stock')} className={`flex flex-col items-center gap-1 p-1 transition-all ${activeTab === 'stock' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}>
+            <Package className="w-5 h-5" />
+            <span className="text-[9px] font-bold">{uiLabels.stockTab}</span>
+          </button>
+          <button onClick={()=>setActiveTab('orders')} className={`relative flex flex-col items-center gap-1 p-1 transition-all ${activeTab === 'orders' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}>
+            <FileText className="w-5 h-5" />
+            <span className="text-[9px] font-bold">{uiLabels.ordersTab}</span>
+            {bills.length > 0 && (
+              <span className="absolute -top-0.5 right-0 min-w-[16px] h-4 px-1 rounded-full bg-slate-800 text-white text-[9px] font-bold flex items-center justify-center">
+                {bills.length}
+              </span>
+            )}
+          </button>
+          <button onClick={()=>setActiveTab('udhaar')} className={`flex flex-col items-center gap-1 p-1 transition-all ${activeTab === 'udhaar' ? 'text-black' : 'text-slate-300 hover:text-slate-400'}`}>
+            <BookOpen className="w-5 h-5" />
+            <span className="text-[9px] font-bold">{uiLabels.udhaarTab}</span>
+          </button>
         </nav>
 
       </div>
