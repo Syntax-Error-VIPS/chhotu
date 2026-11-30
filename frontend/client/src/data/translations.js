@@ -1,6 +1,6 @@
 export const TRANSLATIONS = {
   hi: {
-    title: "छोटू POS",
+    title: "छोटू",
     subtitle: "किराना वॉयस AI • दुकान #01",
     speakTitle: "बोलो, छोटू काम करेगा!",
     speakDesc: "20 की चीनी और 40 का नमक",
@@ -12,6 +12,7 @@ export const TRANSLATIONS = {
     stockTab: "स्टॉक",
     udhaarTab: "उधार",
     ordersTab: "ऑर्डर",
+    profileTab: "प्रोफ़ाइल",
     runDemo: "रन डेमो",
     confirmTitle: "मैंने ये समझा (पुष्टि)",
     haanBtn: "पुष्टि करें",
@@ -35,7 +36,7 @@ export const TRANSLATIONS = {
     searchPlaceholder: "आइटम खोजें (जैसे Sugar, चीनी, Dal)..."
   },
   en: {
-    title: "Chhotu POS",
+    title: "Chhotu",
     subtitle: "Kirana Voice AI • Shop #01",
     speakTitle: "Speak, Chhotu will execute!",
     speakDesc: "20 ki chini aur 40 ka namak",
@@ -47,6 +48,7 @@ export const TRANSLATIONS = {
     stockTab: "Stock",
     udhaarTab: "Udhaar",
     ordersTab: "Orders",
+    profileTab: "Profile",
     runDemo: "Run Demo",
     confirmTitle: "Verify Transaction",
     haanBtn: "Confirm",
@@ -70,7 +72,7 @@ export const TRANSLATIONS = {
     searchPlaceholder: "Search items (e.g. Sugar, चीनी, Dal)..."
   },
   Bhojpuri: {
-    title: "छोटू POS (भोजपुरी)",
+    title: "छोटू (भोजपुरी)",
     subtitle: "किराना वॉयस AI • दुकान #01",
     speakTitle: "बोलू, छोटू काम करी!",
     speakDesc: "20 के चीनी अउर 40 के नून",
@@ -82,6 +84,7 @@ export const TRANSLATIONS = {
     stockTab: "स्टॉक",
     udhaarTab: "उधार",
     ordersTab: "ऑर्डर",
+    profileTab: "प्रोफ़ाइल",
     runDemo: "रन डेमो",
     confirmTitle: "हम ई बूझनी (पुष्टि)",
     haanBtn: "ठीक बा",
@@ -105,7 +108,7 @@ export const TRANSLATIONS = {
     searchPlaceholder: "सामान खोजीं..."
   },
   Maithili: {
-    title: "छोटू POS (मैथिली)",
+    title: "छोटू (मैथिली)",
     subtitle: "किराना वॉयस AI • दुकान #01",
     speakTitle: "बोलू, छोटू काज करत!",
     speakDesc: "20 टकाक चीनी आ 40 टकाक नून",
@@ -117,6 +120,7 @@ export const TRANSLATIONS = {
     stockTab: "स्टॉक",
     udhaarTab: "उधार",
     ordersTab: "ऑर्डर",
+    profileTab: "प्रोफ़ाइल",
     runDemo: "रन डेमो",
     confirmTitle: "हम ई बुझलियै",
     haanBtn: "ठीक छै",

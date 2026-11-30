@@ -1,25 +1,62 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Download, FileText, Share2, CheckCircle2, X, Clock, Eye } from 'lucide-react';
 import { parseBillItems } from '../utils/exportBill';
+import { daysSince } from '../data/mockData';
 
 export default function OrdersTab({
   isDarkMode,
   uiLabels,
   bills,
   orders,
+  dayEndSummary,
   onPreviewBill,
   onDownloadBillPdf,
   onDownloadAllBillsPdf,
   onShareBillWhatsApp,
+  onShareDayEndWhatsApp,
   onCompleteOrder,
   onCancelOrder,
   onGoToBilling
 }) {
+  const [dateFilter, setDateFilter] = useState('all'); // today | week | all
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100';
   const pendingOrders = orders.filter(o => (o.status || 'Pending') === 'Pending');
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const filteredBills = bills.filter(b => {
+    const d = (b.date || b.created_at || todayStr).slice(0, 10);
+    if (dateFilter === 'today') return d === todayStr;
+    if (dateFilter === 'week') return daysSince(d) <= 7;
+    return true;
+  });
 
   return (
     <div className="space-y-8">
+      {/* Daily Closing Tally Bar */}
+      <div className={`p-4 border rounded-2xl flex flex-wrap items-center justify-between gap-3 ${isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-amber-50/40 border-amber-200/70'}`}>
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">Today's Sales</span>
+            <span className="text-base font-extrabold tabular-nums">₹{dayEndSummary.salesTotal}</span>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">Est. Profit</span>
+            <span className="text-base font-extrabold text-emerald-500 tabular-nums">₹{dayEndSummary.estProfit}</span>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">Today Bills</span>
+            <span className="text-base font-extrabold tabular-nums">{dayEndSummary.billCount}</span>
+          </div>
+        </div>
+        <button
+          onClick={onShareDayEndWhatsApp}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+          Day-End Report
+        </button>
+      </div>
+
       {pendingOrders.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-[10px] font-bold text-amber-500 uppercase tracking-widest flex items-center gap-1.5">
@@ -72,11 +109,33 @@ export default function OrdersTab({
       )}
 
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            {uiLabels.orderedBills} ({bills.length})
-          </h2>
-          {bills.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+              {uiLabels.orderedBills} ({filteredBills.length})
+            </h2>
+            <div className="flex gap-1">
+              {[
+                { id: 'today', label: 'Today' },
+                { id: 'week', label: '7 Days' },
+                { id: 'all', label: 'All' }
+              ].map(f => (
+                <button
+                  key={f.id}
+                  onClick={() => setDateFilter(f.id)}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    dateFilter === f.id
+                      ? 'bg-amber-500 text-slate-950 border-amber-500'
+                      : (isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500')
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredBills.length > 0 && (
             <button
               onClick={onDownloadAllBillsPdf}
               className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-500 hover:text-amber-400 transition-colors"
@@ -87,11 +146,11 @@ export default function OrdersTab({
           )}
         </div>
 
-        {bills.length === 0 ? (
+        {filteredBills.length === 0 ? (
           <div className={`p-8 border border-dashed rounded-2xl text-center space-y-3 ${isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-slate-50/40'}`}>
             <FileText className="w-7 h-7 text-slate-400 mx-auto" />
             <div className="space-y-1">
-              <p className="text-sm font-semibold">No ordered bills yet</p>
+              <p className="text-sm font-semibold">No ordered bills found</p>
               <p className="text-xs text-slate-400">Place an order from Inventory or Voice AI to generate downloadable PDF bills.</p>
             </div>
             <button
@@ -103,7 +162,7 @@ export default function OrdersTab({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {bills.map(b => {
+            {filteredBills.map(b => {
               const billItems = parseBillItems(b.items);
               return (
                 <div key={b.id} className={`p-5 border rounded-2xl space-y-3 transition-colors ${cardBg}`}>

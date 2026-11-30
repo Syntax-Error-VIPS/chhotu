@@ -57,3 +57,33 @@ test("parses navigation, balance queries, and stock restock", () => {
   assert.equal(restock.items[0].name, "Atta");
   assert.equal(restock.items[0].qty, 10);
 });
+
+test("supports fuzzy speech typos and newly added dynamic catalog products", () => {
+  const fuzzy = parseVoiceLocally("2 kg chaval", products, customers);
+  assert.equal(fuzzy.items[0].name, "Basmati Rice");
+  assert.equal(fuzzy.items[0].qty, 2);
+
+  const extended = [...products, { id: 99, name: "Desi Ghee", hindi_name: "देसी घी", price: 600, unit: "kg", stock: 5 }];
+  const dyn = parseVoiceLocally("1 kg desi ghee", extended, customers);
+  assert.equal(dyn.items[0].name, "Desi Ghee");
+  assert.equal(dyn.totalAmount, 600);
+});
+
+test("counters miscellaneous inputs and separates unavailable items cleanly", () => {
+  const misc = parseVoiceLocally("what is your name", products, customers);
+  assert.equal(misc.intent, "assistant_reply");
+  assert.equal(misc.items.length, 0);
+  assert.equal(misc.totalAmount, 0);
+
+  const pasta = parseVoiceLocally("2 kg pasta", products, customers);
+  assert.equal(pasta.intent, "unavailable");
+  assert.equal(pasta.items.length, 0);
+  assert.deepEqual(pasta.unavailableItems, ["Pasta"]);
+  assert.equal(pasta.totalAmount, 0);
+
+  const mixed = parseVoiceLocally("2 kg sugar aur 1 kg paneer aur 2 packet kurkure", products, customers);
+  assert.equal(mixed.intent, "billing");
+  assert.equal(mixed.items.length, 2);
+  assert.equal(mixed.totalAmount, 140);
+  assert.deepEqual(mixed.unavailableItems, ["Paneer"]);
+});

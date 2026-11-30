@@ -49,6 +49,35 @@ const ALIAS_LIST = [
   ["besan", "Besan"], ["बेसन", "Besan"]
 ];
 
+const FUZZY_SAFE_ALIASES = [
+  ["kurkure", "Kurkure"], ["sugar", "Sugar"], ["shakkar", "Sugar"], ["cheeni", "Sugar"],
+  ["chawal", "Basmati Rice"], ["basmati", "Basmati Rice"], ["toothpaste", "Toothpaste"],
+  ["colgate", "Toothpaste"], ["manjan", "Toothpaste"], ["detergent", "Detergent"],
+  ["shampoo", "Shampoo"], ["biscuit", "Parle-G"], ["maggi", "Maggi"], ["butter", "Butter"],
+  ["mustard", "Mustard Oil"], ["besan", "Besan"], ["namak", "Salt"], ["sarson", "Mustard Oil"]
+];
+
+const FILLER_TOKENS = new Set([
+  "i", "me", "my", "we", "you", "your", "please", "pls", "plz", "give", "want", "need",
+  "get", "buy", "order", "add", "make", "bill", "for", "of", "the", "a", "an", "to",
+  "some", "more", "also", "with", "in", "on", "ki", "ka", "ke", "ko", "se", "aur", "and",
+  "rs", "rupees", "rupaye", "rupaiye", "inr", "kg", "kilo", "kilogram", "kilograms",
+  "g", "gm", "gms", "gram", "grams", "ltr", "ltrs", "litre", "litres", "liter", "liters",
+  "ml", "packet", "packets", "pkt", "pkts", "pack", "packs", "piece", "pieces", "pc", "pcs",
+  "bottle", "bottles", "unit", "units", "de", "do", "dedo", "chahiye", "chahie", "lena", "hai",
+  "hain", "dena", "banao", "batao", "milega", "kya", "mujhe", "hume", "humko",
+  "की", "का", "के", "को", "से", "और", "मुझे", "हमें", "चाहिए", "दे", "दो", "दीजिए", "देना",
+  "बनाओ", "है", "हैं", "क्या", "मिलेगा", "किलो", "किलोग्राम", "ग्राम", "लीटर", "मिली", "पैकेट", "पीस", "बोतल",
+  "रुपये", "रुपए", "रुपया"
+]);
+
+const NON_PRODUCT_WORDS = new Set([
+  "what", "who", "when", "where", "why", "how", "name", "chhotu", "hello", "hii", "hey",
+  "namaste", "thanks", "thank", "good", "morning", "evening", "night", "bye", "okay", "ok",
+  "price", "rate", "cost", "stock", "available", "inventory", "udhaar", "khata", "pasta",
+  "paneer", "pizza", "burger", "coffee", "coke", "pepsi", "chocolate", "soup", "noodle"
+]);
+
 const UDHAAR_ADD_WORDS = new Set(["udhaar", "udhar", "bakaya", "baki", "baaki", "credit", "khata", "likho", "likh", "उधार", "बकाया", "बाकी", "खाता", "खाते", "लिखो", "लिख"]);
 const UDHAAR_PAY_WORDS = new Set(["paid", "pay", "repay", "repayment", "payment", "settle", "settled", "clear", "cleared", "jama", "wapas", "vapas", "chuka", "chukaya", "chukta", "diye", "diya", "received", "दिए", "दिया", "जमा", "वापस", "चुकाया", "चुकता", "आए", "मिले", "मिला"]);
 
@@ -93,24 +122,111 @@ function extractCustomerName(normalizedText, rawText, customers = []) {
   return "Walk-in Customer";
 }
 
-function parseCatalogItems(normalizedText, products = []) {
-  const phrases = normalizedText.split(/\s+(?:aur|and|और|तथा)\s+|[,+&]+/).map(s => s.trim()).filter(Boolean);
-  const items = [];
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (a.length < b.length) [a, b] = [b, a];
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr.push(Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost));
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
 
-  for (const phrase of phrases) {
-    let prod = null;
-    for (const [alias, name] of ALIAS_LIST) {
-      const isAscii = /^[\x00-\x7F]+$/.test(alias);
-      const hit = isAscii ? new RegExp(`\\b${alias.replace("-", "\\-")}\\b`).test(phrase) : phrase.includes(alias);
-      if (hit) {
-        prod = products.find(p => p.name.toLowerCase() === name.toLowerCase());
-        if (prod) break;
+function matchProductInPhrase(phrase, products = []) {
+  for (const [alias, name] of ALIAS_LIST) {
+    const isAscii = /^[\x00-\x7F]+$/.test(alias);
+    const hit = isAscii ? new RegExp(`\\b${alias.replace("-", "\\-")}\\b`).test(phrase) : phrase.includes(alias);
+    if (hit) {
+      const found = products.find(p => p.name.toLowerCase() === name.toLowerCase());
+      if (found) return found;
+    }
+  }
+
+  for (const p of products) {
+    const pname = (p.name || "").trim().toLowerCase();
+    const hname = (p.hindi_name || "").trim().toLowerCase();
+    if (pname) {
+      const hit = /^[\x00-\x7F]+$/.test(pname) ? new RegExp(`\\b${pname.replace("-", "\\-")}\\b`).test(phrase) : phrase.includes(pname);
+      if (hit) return p;
+    }
+    if (hname) {
+      for (const part of hname.split(/[/,]+/)) {
+        const clean = part.trim();
+        if (clean && phrase.includes(clean)) return p;
       }
     }
-    if (!prod) {
-      prod = products.find(p => phrase.includes(p.name.toLowerCase()));
+  }
+
+  const phraseTokens = (phrase.match(/[a-z]+/g) || []).filter(
+    t => t.length >= 5 && !NON_PRODUCT_WORDS.has(t) && !FILLER_TOKENS.has(t)
+  );
+  const candidates = [...FUZZY_SAFE_ALIASES];
+  for (const p of products) {
+    const pname = (p.name || "").trim().toLowerCase();
+    if (/^[\x00-\x7F]+$/.test(pname) && pname.length >= 5) {
+      candidates.push([pname, p.name]);
     }
-    if (!prod) continue;
+  }
+
+  let bestProd = null;
+  let bestDist = 3;
+  for (const tok of phraseTokens) {
+    for (const [candKey, prodName] of candidates) {
+      if (Math.abs(tok.length - candKey.length) > 2) continue;
+      const d = levenshtein(tok, candKey);
+      const maxAllowed = candKey.length <= 6 ? 1 : 2;
+      if (d <= maxAllowed && d < bestDist) {
+        const found = products.find(p => p.name.toLowerCase() === prodName.toLowerCase());
+        if (found) {
+          bestDist = d;
+          bestProd = found;
+        }
+      }
+    }
+  }
+  return bestProd;
+}
+
+function extractUnavailableName(phrase) {
+  const words = phrase
+    .replace(/[₹\d.,?!]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .map(w => w.replace(/^[-:;!?.,]+|[-:;!?.,]+$/g, ""))
+    .filter(w => w && !FILLER_TOKENS.has(w));
+  if (words.length === 0) return null;
+  if (words.length > 3 && words.some(w => ["what", "who", "how", "why", "where", "when", "kya", "kaun", "kaise"].includes(w))) {
+    return null;
+  }
+  return words.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+function parseCatalogItemsWithMissing(normalizedText, products = []) {
+  const phrases = normalizedText.split(/\s+(?:aur|and|और|तथा)\s+|[,+&]+/).map(s => s.trim()).filter(Boolean);
+  const items = [];
+  const unavailableItems = [];
+
+  for (const phrase of phrases) {
+    const prod = matchProductInPhrase(phrase, products);
+    if (!prod) {
+      const missing = extractUnavailableName(phrase);
+      if (missing && !unavailableItems.includes(missing)) {
+        unavailableItems.push(missing);
+      }
+      continue;
+    }
+
+    if (Number(prod.stock ?? 1) <= 0) {
+      const label = `${prod.name} (Out of stock)`;
+      if (!unavailableItems.includes(label)) unavailableItems.push(label);
+      continue;
+    }
 
     const unitPrice = Number(prod.price || 50);
     const prodUnit = (prod.unit || "unit").toLowerCase();
@@ -150,7 +266,7 @@ function parseCatalogItems(normalizedText, products = []) {
     }
     items.push({ name: prod.name, qty, unit: prod.unit, price });
   }
-  return items;
+  return { items, unavailableItems };
 }
 
 export function parseVoiceLocally(rawText, products = [], customers = []) {
@@ -158,56 +274,102 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
   const tokens = txt.match(/[a-z]+|[\u0900-\u097F]+/g) || [];
   const wordSet = new Set(tokens);
 
-  // 1. Navigation intents
+  // 1. Miscellaneous / conversational inputs
+  if (["what is your name", "your name", "who are you", "tumhara naam", "naam kya", "aapka naam", "तुम्हारा नाम", "आपका नाम", "नाम क्या", "कौन हो"].some(p => txt.includes(p))) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 99, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "मेरा नाम छोटू है! मैं बिल बनाने, स्टॉक देखने और उधार लिखने में आपकी मदद करता हूँ।"
+    };
+  }
+  if (["hello", "hi", "hey", "namaste", "नमस्ते", "हेलो"].some(w => wordSet.has(w)) && tokens.length <= 4) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 99, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "नमस्ते! मैं छोटू हूँ। बताइए क्या बिल या उधार लिखना है?"
+    };
+  }
+  if (["how are you", "kaise ho", "kya haal", "कैसे हो", "क्या हाल"].some(p => txt.includes(p))) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 99, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "मैं बिल्कुल ठीक हूँ! बताइए दुकान का क्या काम करना है?"
+    };
+  }
+  if (["what can you do", "kya kar sakte", "help", "madad", "मदद"].some(p => txt.includes(p))) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 99, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "आप बोल सकते हैं: '2 kg sugar', '20 ki chini', 'Ramesh ke 200 udhaar', 'Ramesh ne 150 diye', या 'stock dikhao'।"
+    };
+  }
+  if (["thanks", "thank", "dhanyavaad", "shukriya", "धन्यवाद", "शुक्रिया"].some(w => wordSet.has(w)) && tokens.length <= 4) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 99, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "आपका स्वागत है! कोई और काम हो तो बोलिए।"
+    };
+  }
+  const hasQuestionWord = ["what", "who", "why", "where", "when", "kaise", "kaun", "क्यों", "कहाँ", "कौन"].some(w => wordSet.has(w));
+  const hasBusinessWord = ["sale", "sales", "bikri", "udhaar", "udhar", "stock", "inventory"].some(w => wordSet.has(w));
+  if (hasQuestionWord && !hasBusinessWord) {
+    return {
+      cleanedText: rawText, intent: "assistant_reply", confidence: 90, customerName: "Chhotu",
+      items: [], unavailableItems: [], totalAmount: 0,
+      speakResponse: "मैं छोटू किराना असिस्टेंट हूँ। आइटम ऑर्डर करने के लिए जैसे '2 kg sugar' बोलें।"
+    };
+  }
+
+  // 2. Navigation intents
   const hasNavVerb = ["dikhao", "kholo", "open", "show", "go", "switch", "जाओ", "दिखाओ", "खोलो"].some(w => wordSet.has(w));
   if (hasNavVerb) {
     if (["stock", "inventory", "स्टॉक"].some(w => wordSet.has(w))) {
-      return { cleanedText: rawText, intent: "navigate_stock", confidence: 96, customerName: "Cash Customer", items: [], totalAmount: 0, speakResponse: "स्टॉक सूची दिखाई जा रही है।" };
+      return { cleanedText: rawText, intent: "navigate_stock", confidence: 96, customerName: "Cash Customer", items: [], unavailableItems: [], totalAmount: 0, speakResponse: "स्टॉक सूची दिखाई जा रही है।" };
     }
     if (["udhaar", "udhar", "khata", "ledger", "उधार", "खाता"].some(w => wordSet.has(w))) {
-      return { cleanedText: rawText, intent: "navigate_udhaar", confidence: 96, customerName: "Cash Customer", items: [], totalAmount: 0, speakResponse: "उधार खाता दिखाया जा रहा है।" };
+      return { cleanedText: rawText, intent: "navigate_udhaar", confidence: 96, customerName: "Cash Customer", items: [], unavailableItems: [], totalAmount: 0, speakResponse: "उधार खाता दिखाया जा रहा है।" };
     }
     if (["orders", "order", "bills", "invoices", "ऑर्डर", "बिल"].some(w => wordSet.has(w))) {
-      return { cleanedText: rawText, intent: "navigate_orders", confidence: 96, customerName: "Cash Customer", items: [], totalAmount: 0, speakResponse: "ऑर्डर और बिल दिखाए जा रहे हैं।" };
+      return { cleanedText: rawText, intent: "navigate_orders", confidence: 96, customerName: "Cash Customer", items: [], unavailableItems: [], totalAmount: 0, speakResponse: "ऑर्डर और बिल दिखाए जा रहे हैं।" };
     }
     if (["billing", "cart", "बिलिंग"].some(w => wordSet.has(w))) {
-      return { cleanedText: rawText, intent: "navigate_billing", confidence: 96, customerName: "Cash Customer", items: [], totalAmount: 0, speakResponse: "बिलिंग स्क्रीन खोली जा रही है।" };
+      return { cleanedText: rawText, intent: "navigate_billing", confidence: 96, customerName: "Cash Customer", items: [], unavailableItems: [], totalAmount: 0, speakResponse: "बिलिंग स्क्रीन खोली जा रही है।" };
     }
   }
 
-  // 2. Query intents (sales or udhaar balance)
+  // 3. Query intents
   const hasQuery = ["kitna", "kitni", "total", "balance", "status", "batao", "how", "what", "कितना", "कितनी", "बताओ", "कुल"].some(w => wordSet.has(w));
   if (hasQuery) {
     if (["sale", "sales", "bikri", "kamai", "बिक्री", "कमाई"].some(w => wordSet.has(w))) {
-      return { cleanedText: rawText, intent: "query_sales", confidence: 96, customerName: "Cash Customer", items: [], totalAmount: 0, speakResponse: "आज की बिक्री की जानकारी दिखा रहा हूँ।" };
+      return { cleanedText: rawText, intent: "query_sales", confidence: 96, customerName: "Cash Customer", items: [], unavailableItems: [], totalAmount: 0, speakResponse: "आज की बिक्री की जानकारी दिखा रहा हूँ।" };
     }
     if (["udhaar", "udhar", "bakaya", "baaki", "baki", "khata", "उधार", "बकाया", "बाकी"].some(w => wordSet.has(w))) {
       let customerName = extractCustomerName(txt, rawText, customers);
       if (customerName === "Walk-in Customer") customerName = "ALL";
-      return { cleanedText: rawText, intent: "query_udhaar", confidence: 96, customerName, items: [], totalAmount: 0, speakResponse: `${customerName} के उधार की जानकारी दिखा रहा हूँ।` };
+      return { cleanedText: rawText, intent: "query_udhaar", confidence: 96, customerName, items: [], unavailableItems: [], totalAmount: 0, speakResponse: `${customerName} के उधार की जानकारी दिखा रहा हूँ।` };
     }
   }
 
-  // 3. Stock addition intent
+  // 4. Stock addition intent
   const hasStockWord = wordSet.has("restock") || wordSet.has("stock") || wordSet.has("स्टॉक");
   const hasAddVerb = ["add", "daalo", "dalo", "badhao", "jodo", "डालो", "जोड़ो", "बढ़ाओ", "आया", "आए"].some(w => wordSet.has(w));
   if ((hasStockWord && hasAddVerb) || wordSet.has("restock")) {
-    const items = parseCatalogItems(txt, products);
+    const { items, unavailableItems } = parseCatalogItemsWithMissing(txt, products);
     if (items.length > 0) {
       const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
-      return { cleanedText: rawText, intent: "stock_addition", confidence: 96, customerName: "Stock Restock", items, totalAmount, speakResponse: `स्टॉक में ${items.length} आइटम जोड़ दूँ?` };
+      return { cleanedText: rawText, intent: "stock_addition", confidence: 96, customerName: "Stock Restock", items, unavailableItems, totalAmount, speakResponse: `स्टॉक में ${items.length} आइटम जोड़ दूँ?` };
     }
   }
 
-  // 4. Udhaar add / repayment intents
-  const items = parseCatalogItems(txt, products);
-  const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
+  // 5. Udhaar add / repayment intents
   const hasPay = tokens.some(t => UDHAAR_PAY_WORDS.has(t));
   const hasAdd = tokens.some(t => UDHAAR_ADD_WORDS.has(t));
 
   if (hasPay || hasAdd) {
     const intent = hasPay ? "udhaar_repayment" : "udhaar_add";
     const customerName = extractCustomerName(txt, rawText, customers);
+    const { items, unavailableItems } = intent === "udhaar_add" ? parseCatalogItemsWithMissing(txt, products) : { items: [], unavailableItems: [] };
+    const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
 
     if (intent === "udhaar_add" && items.length > 0) {
       return {
@@ -216,6 +378,7 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
         confidence: 96,
         customerName,
         items,
+        unavailableItems,
         totalAmount,
         speakResponse: `${customerName} के खाते में ₹${totalAmount} उधार लिख दूँ?`
       };
@@ -233,6 +396,7 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
       confidence: 96,
       customerName,
       items: [{ name: `${intent === "udhaar_repayment" ? "Udhaar Payment" : "Udhaar Entry"} (${customerName})`, qty: 1, unit: intent === "udhaar_repayment" ? "payment" : "entry", price: amt }],
+      unavailableItems: [],
       totalAmount: amt,
       speakResponse: intent === "udhaar_repayment"
         ? `${customerName} के ₹${amt} जमा दर्ज कर दूँ?`
@@ -240,14 +404,47 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
     };
   }
 
-  // 5. Default billing intent
+  // 6. Billing intent: only include available items, list unavailable ones separately
+  const { items, unavailableItems } = parseCatalogItemsWithMissing(txt, products);
+  const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
+
+  if (items.length > 0) {
+    const speakResponse = unavailableItems.length > 0
+      ? `उपलब्ध सामान का बिल ₹${totalAmount} का है। ${unavailableItems.join(", ")} स्टॉक में नहीं है।`
+      : `आपका बिल ₹${totalAmount} का है। बना दूँ?`;
+    return {
+      cleanedText: rawText,
+      intent: "billing",
+      confidence: 96,
+      customerName: "Cash Customer",
+      items,
+      unavailableItems,
+      totalAmount,
+      speakResponse
+    };
+  }
+
+  if (unavailableItems.length > 0) {
+    return {
+      cleanedText: rawText,
+      intent: "unavailable",
+      confidence: 92,
+      customerName: "Cash Customer",
+      items: [],
+      unavailableItems,
+      totalAmount: 0,
+      speakResponse: `माफ़ कीजिए, ${unavailableItems.join(", ")} अभी हमारी इन्वेंट्री में उपलब्ध नहीं है।`
+    };
+  }
+
   return {
     cleanedText: rawText,
-    intent: "billing",
-    confidence: 95,
+    intent: "unknown",
+    confidence: 50,
     customerName: "Cash Customer",
-    items,
-    totalAmount,
-    speakResponse: `आपका बिल ₹${totalAmount} का है। बना दूँ?`
+    items: [],
+    unavailableItems: [],
+    totalAmount: 0,
+    speakResponse: "समझ नहीं आया। कृपया आइटम और मात्रा बोलें, जैसे '2 kg sugar' या '20 ki chini'।"
   };
 }

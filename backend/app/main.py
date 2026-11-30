@@ -3,7 +3,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 import os
 
-# Load .env file from the root directory
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
 
 from app.api.api_v1 import api_router
@@ -15,14 +14,17 @@ app = FastAPI(
     openapi_url=f"{settings.API_V1_STR}/openapi.json"
 )
 
-# Set all CORS enabled origins
+allowed_origins = [o.strip() for o in settings.ALLOWED_ORIGINS.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 @app.get("/health")
 async def health_check():
@@ -31,6 +33,7 @@ async def health_check():
         "project": settings.PROJECT_NAME,
         "version": settings.VERSION
     }
+
 
 app.include_router(api_router, prefix="/api")
 

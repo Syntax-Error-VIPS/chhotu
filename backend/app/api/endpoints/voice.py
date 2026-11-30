@@ -55,37 +55,59 @@ ALIASES = {
     "besan": "Besan", "बेसन": "Besan",
 }
 
+# Only unambiguous multi-letter words participate in fuzzy matching so random words like "pasta" never match "paste"
+FUZZY_SAFE_ALIASES = {
+    "kurkure": "Kurkure", "sugar": "Sugar", "shakkar": "Sugar", "cheeni": "Sugar",
+    "chawal": "Basmati Rice", "basmati": "Basmati Rice", "toothpaste": "Toothpaste",
+    "colgate": "Toothpaste", "manjan": "Toothpaste", "detergent": "Detergent",
+    "shampoo": "Shampoo", "biscuit": "Parle-G", "maggi": "Maggi", "butter": "Butter",
+    "mustard": "Mustard Oil", "besan": "Besan", "namak": "Salt", "sarson": "Mustard Oil",
+}
+
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 WORD_NUMBERS = {
     "half": "0.5", "aadha": "0.5", "adha": "0.5", "आधा": "0.5", "आधी": "0.5",
     "quarter": "0.25", "paav": "0.25", "pao": "0.25", "पाव": "0.25",
     "dedh": "1.5", "डेढ़": "1.5", "dhai": "2.5", "ढाई": "2.5",
-    "one": "1", "ek": "1", "एक": "1",
-    "two": "2", "do": "2", "दो": "2",
-    "three": "3", "teen": "3", "तीन": "3",
-    "four": "4", "char": "4", "चार": "4",
+    "one": "1", "ek": "1", "एक": "1", "two": "2", "do": "2", "दो": "2",
+    "three": "3", "teen": "3", "तीन": "3", "four": "4", "char": "4", "चार": "4",
     "five": "5", "paanch": "5", "panch": "5", "पांच": "5", "पाँच": "5",
     "six": "6", "chhe": "6", "che": "6", "छह": "6", "छः": "6",
-    "seven": "7", "saat": "7", "सात": "7",
-    "eight": "8", "aath": "8", "आठ": "8",
-    "nine": "9", "nau": "9", "नौ": "9",
-    "ten": "10", "das": "10", "दस": "10",
-    "eleven": "11", "gyarah": "11", "ग्यारह": "11",
-    "twelve": "12", "barah": "12", "बारह": "12",
+    "seven": "7", "saat": "7", "सात": "7", "eight": "8", "aath": "8", "आठ": "8",
+    "nine": "9", "nau": "9", "नौ": "9", "ten": "10", "das": "10", "दस": "10",
+    "eleven": "11", "gyarah": "11", "ग्यारह": "11", "twelve": "12", "barah": "12", "बारह": "12",
     "fifteen": "15", "pandrah": "15", "पंद्रह": "15",
     "twenty": "20", "bees": "20", "beees": "20", "बीस": "20",
     "twenty five": "25", "pachis": "25", "pachees": "25", "पच्चीस": "25",
-    "thirty": "30", "tees": "30", "तीस": "30",
-    "forty": "40", "chalis": "40", "chaalis": "40", "चालीस": "40",
+    "thirty": "30", "tees": "30", "तीस": "30", "forty": "40", "chalis": "40", "chaalis": "40", "चालीस": "40",
     "fifty": "50", "pachas": "50", "pachaas": "50", "पचास": "50",
-    "sixty": "60", "saath": "60", "साठ": "60",
-    "seventy": "70", "sattar": "70", "सत्तर": "70",
-    "eighty": "80", "assi": "80", "अस्सी": "80",
-    "ninety": "90", "nabbe": "90", "नब्बे": "90",
+    "sixty": "60", "saath": "60", "साठ": "60", "seventy": "70", "sattar": "70", "सत्तर": "70",
+    "eighty": "80", "assi": "80", "अस्सी": "80", "ninety": "90", "nabbe": "90", "नब्बे": "90",
     "hundred": "100", "sau": "100", "सौ": "100",
     "two hundred": "200", "do sau": "200", "दो सौ": "200",
     "five hundred": "500", "paanch sau": "500", "panch sau": "500", "पांच सौ": "500",
+}
+
+FILLER_TOKENS = {
+    "i", "me", "my", "we", "you", "your", "please", "pls", "plz", "give", "want", "need",
+    "get", "buy", "order", "add", "make", "bill", "for", "of", "the", "a", "an", "to",
+    "some", "more", "also", "with", "in", "on", "ki", "ka", "ke", "ko", "se", "aur", "and",
+    "rs", "rupees", "rupaye", "rupaiye", "inr", "kg", "kilo", "kilogram", "kilograms",
+    "g", "gm", "gms", "gram", "grams", "ltr", "ltrs", "litre", "litres", "liter", "liters",
+    "ml", "packet", "packets", "pkt", "pkts", "pack", "packs", "piece", "pieces", "pc", "pcs",
+    "bottle", "bottles", "unit", "units", "de", "do", "dedo", "chahiye", "chahie", "lena", "hai",
+    "hain", "dena", "banao", "batao", "milega", "kya", "mujhe", "hume", "humko",
+    "की", "का", "के", "को", "से", "और", "मुझे", "हमें", "चाहिए", "दे", "दो", "दीजिए", "देना",
+    "बनाओ", "है", "हैं", "क्या", "मिलेगा", "किलो", "किलोग्राम", "ग्राम", "लीटर", "मिली", "पैकेट", "पीस", "बोतल",
+    "रुपये", "रुपए", "रुपया",
+}
+
+NON_PRODUCT_WORDS = {
+    "what", "who", "when", "where", "why", "how", "name", "chhotu", "hello", "hii", "hey",
+    "namaste", "thanks", "thank", "good", "morning", "evening", "night", "bye", "okay", "ok",
+    "price", "rate", "cost", "stock", "available", "inventory", "udhaar", "khata", "pasta",
+    "paneer", "pizza", "burger", "coffee", "coke", "pepsi", "chocolate", "soup", "noodle",
 }
 
 
@@ -106,10 +128,97 @@ def _normalize_text(raw: str) -> str:
     return txt
 
 
-def _parse_locally(raw_text: str, catalog: list) -> list:
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if len(a) < len(b):
+        a, b = b, a
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _match_product_in_phrase(phrase: str, catalog: list, sorted_aliases: list):
+    # 1. Exact alias matching
+    for key, prod_name in sorted_aliases:
+        matched = (
+            re.search(rf"\b{re.escape(key)}\b", phrase) is not None
+            if key.isascii()
+            else key in phrase
+        )
+        if matched:
+            for p in catalog:
+                if (p.get("name") or "").lower() == prod_name.lower():
+                    return p
+
+    # 2. Dynamic catalog match (supports newly added products like Desi Ghee)
+    for p in catalog:
+        pname = (p.get("name") or "").strip().lower()
+        hname = (p.get("hindi_name") or "").strip().lower()
+        if pname and (re.search(rf"\b{re.escape(pname)}\b", phrase) if pname.isascii() else pname in phrase):
+            return p
+        if hname:
+            for part in re.split(r"[/,]+", hname):
+                part = part.strip()
+                if part and part in phrase:
+                    return p
+
+    # 3. Strict fuzzy matching only for >= 5 char safe words, avoiding random/filler words
+    phrase_tokens = [
+        t for t in re.findall(r"[a-z]+", phrase)
+        if len(t) >= 5 and t not in NON_PRODUCT_WORDS and t not in FILLER_TOKENS
+    ]
+    candidates = list(FUZZY_SAFE_ALIASES.items())
+    for p in catalog:
+        pname = (p.get("name") or "").strip().lower()
+        if pname.isascii() and len(pname) >= 5:
+            candidates.append((pname, p.get("name")))
+
+    best_prod = None
+    best_dist = 3
+    for tok in phrase_tokens:
+        for cand_key, prod_name in candidates:
+            if abs(len(tok) - len(cand_key)) > 2:
+                continue
+            d = _levenshtein(tok, cand_key)
+            max_allowed = 1 if len(cand_key) <= 6 else 2
+            if d <= max_allowed and d < best_dist:
+                for p in catalog:
+                    if (p.get("name") or "").lower() == prod_name.lower():
+                        best_dist = d
+                        best_prod = p
+                        break
+    return best_prod
+
+
+def _extract_unavailable_name(phrase: str) -> str | None:
+    cleaned = re.sub(r"[₹\d.,?!]+", " ", phrase)
+    words = []
+    for raw_w in re.split(r"\s+", cleaned.strip()):
+        w = raw_w.strip("-:;!?.,")
+        if not w or w in FILLER_TOKENS:
+            continue
+        words.append(w)
+    if not words:
+        return None
+    # Reject obvious conversational question phrases
+    if len(words) > 3 and any(w in {"what", "who", "how", "why", "where", "when", "kya", "kaun", "kaise"} for w in words):
+        return None
+    return " ".join(words[:3]).title()
+
+
+def _parse_locally_with_missing(raw_text: str, catalog: list):
     text = _normalize_text(raw_text)
     phrases = re.split(r"\s+(?:aur|and|और|तथा|एवं)\s+|[,+&]+", text)
     extracted_items = []
+    unavailable_items = []
     sorted_aliases = sorted(ALIASES.items(), key=lambda x: len(x[0]), reverse=True)
 
     for phrase in phrases:
@@ -117,33 +226,26 @@ def _parse_locally(raw_text: str, catalog: list) -> list:
         if not phrase:
             continue
 
-        matched_product = None
-        for key, prod_name in sorted_aliases:
-            matched = (
-                re.search(rf"\b{re.escape(key)}\b", phrase) is not None
-                if key.isascii()
-                else key in phrase
-            )
-            if matched:
-                for p in catalog:
-                    if p.get("name", "").lower() == prod_name.lower():
-                        matched_product = p
-                        break
-                if matched_product:
-                    break
-
+        matched_product = _match_product_in_phrase(phrase, catalog, sorted_aliases)
         if not matched_product:
+            missing = _extract_unavailable_name(phrase)
+            if missing and missing not in unavailable_items:
+                unavailable_items.append(missing)
+            continue
+
+        if float(matched_product.get("stock") or 0) <= 0:
+            pname = matched_product.get("name")
+            if pname and pname not in unavailable_items:
+                unavailable_items.append(f"{pname} (Out of stock)")
             continue
 
         unit_price = float(matched_product.get("price", 50))
         prod_unit = (matched_product.get("unit") or "unit").lower()
 
-        # 1. Explicit quantity with unit (kg, g, gram, litre, ml, packet, piece, bottle)
         qty_match = re.search(
             r"(\d+(?:\.\d+)?)\s*(kg|kilo|kilogram|kilograms|gms?|grams?|g|ltrs?|litres?|liters?|l|ml|packets?|pkts?|packs?|pieces?|pcs?|pc|bottles?|units?|किलोग्राम|किलो|ग्राम|लीटर|मिली|पैकेट|पीस|बोतल)(?=\s|$)",
             phrase,
         )
-        # 2. Explicit price marker ("20 ki", "20 की", "20 rs", "₹20", "20 rupees")
         price_suffix = re.search(
             r"(\d+(?:\.\d+)?)\s*(?:ki|ka|ke|rs\.?|rupees?|rupaye|rupaiye|inr|की|का|के|रुपये|रुपए|रुपया)(?=\s|$)",
             phrase,
@@ -185,7 +287,12 @@ def _parse_locally(raw_text: str, catalog: list) -> list:
             "price": price,
         })
 
-    return extracted_items
+    return extracted_items, unavailable_items
+
+
+def _parse_locally(raw_text: str, catalog: list) -> list:
+    items, _ = _parse_locally_with_missing(raw_text, catalog)
+    return items
 
 
 UDHAAR_ADD_KEYWORDS = {
@@ -240,11 +347,9 @@ def _parse_udhaar(raw_text: str, catalog: list, known_customers: list):
     if not has_pay and not has_add:
         return None
 
-    # Repayment takes precedence if user says "udhaar chukaya / udhaar paid / udhaar jama"
     intent = "udhaar_repayment" if has_pay else "udhaar_add"
     customer_name = _extract_customer_name(text, raw_text, known_customers)
 
-    # Check if specific items were mentioned with udhaar (e.g. "Ramesh ke 2 kg sugar udhaar likho")
     catalog_items = _parse_locally(raw_text, catalog) if intent == "udhaar_add" else []
     nums = re.findall(r"\d+(?:\.\d+)?", text)
     amount = round(float(nums[0]), 2) if nums else 0.0
@@ -257,6 +362,7 @@ def _parse_udhaar(raw_text: str, catalog: list, known_customers: list):
             "confidence": 96.0,
             "customerName": customer_name,
             "items": catalog_items,
+            "unavailableItems": [],
             "totalAmount": total_calc,
             "speakResponse": f"{customer_name} के खाते में ₹{total_calc} उधार लिख दूँ?",
         }
@@ -273,6 +379,7 @@ def _parse_udhaar(raw_text: str, catalog: list, known_customers: list):
             "confidence": 96.0,
             "customerName": customer_name,
             "items": [{"name": f"Udhaar Payment ({customer_name})", "qty": 1.0, "unit": "payment", "price": amount}],
+            "unavailableItems": [],
             "totalAmount": amount,
             "speakResponse": f"{customer_name} के ₹{amount} जमा दर्ज कर दूँ?",
         }
@@ -283,6 +390,7 @@ def _parse_udhaar(raw_text: str, catalog: list, known_customers: list):
         "confidence": 96.0,
         "customerName": customer_name,
         "items": [{"name": f"Udhaar Entry ({customer_name})", "qty": 1.0, "unit": "entry", "price": amount}],
+        "unavailableItems": [],
         "totalAmount": amount,
         "speakResponse": f"{customer_name} के खाते में ₹{amount} उधार लिख दूँ?",
     }
@@ -292,41 +400,79 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
     text = _normalize_text(raw_text)
     words = set(re.findall(r"[a-z]+|[\u0900-\u097F]+", text))
 
+    # Conversational / small-talk / miscellaneous questions
+    if any(p in text for p in ("what is your name", "your name", "who are you", "tumhara naam", "naam kya", "aapka naam", "तुम्हारा नाम", "आपका नाम", "नाम क्या", "कौन हो")):
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 99.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "मेरा नाम छोटू है! मैं बिल बनाने, स्टॉक देखने और उधार लिखने में आपकी मदद करता हूँ।"
+        }
+    if words & {"hello", "hi", "hey", "namaste", "नमस्ते", "हेलो"} and len(words) <= 4:
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 99.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "नमस्ते! मैं छोटू हूँ। बताइए क्या बिल या उधार लिखना है?"
+        }
+    if any(p in text for p in ("how are you", "kaise ho", "kya haal", "कैसे हो", "क्या हाल")):
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 99.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "मैं बिल्कुल ठीक हूँ! बताइए दुकान का क्या काम करना है?"
+        }
+    if any(p in text for p in ("what can you do", "kya kar sakte", "help", "madad", "मदद")):
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 99.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "आप बोल सकते हैं: '2 kg sugar', '20 ki chini', 'Ramesh ke 200 udhaar', 'Ramesh ne 150 diye', या 'stock dikhao'।"
+        }
+    if words & {"thanks", "thank", "dhanyavaad", "shukriya", "धन्यवाद", "शुक्रिया"} and len(words) <= 4:
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 99.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "आपका स्वागत है! कोई और काम हो तो बोलिए।"
+        }
+    if any(w in words for w in ("what", "who", "why", "where", "when", "kaise", "kaun", "क्यों", "कहाँ", "कौन")) and not (words & {"sale", "sales", "bikri", "udhaar", "udhar", "stock", "inventory"}):
+        return {
+            "cleanedText": raw_text, "intent": "assistant_reply", "confidence": 90.0,
+            "customerName": "Chhotu", "items": [], "unavailableItems": [], "totalAmount": 0.0,
+            "speakResponse": "मैं छोटू किराना असिस्टेंट हूँ। आइटम ऑर्डर करने के लिए जैसे '2 kg sugar' बोलें।"
+        }
+
     # Navigation intents
     nav_verbs = {"dikhao", "kholo", "open", "show", "go", "switch", "जाओ", "दिखाओ", "खोलो"}
     if words & nav_verbs or any(p in text for p in ("show stock", "open stock", "stock dikhao", "show inventory")):
         if words & {"stock", "inventory", "स्टॉक"}:
             return {
                 "cleanedText": raw_text, "intent": "navigate_stock", "confidence": 96.0,
-                "customerName": "Cash Customer", "items": [], "totalAmount": 0.0,
+                "customerName": "Cash Customer", "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": "स्टॉक सूची दिखाई जा रही है।"
             }
         if words & {"udhaar", "udhar", "khata", "ledger", "उधार", "खाता"}:
             return {
                 "cleanedText": raw_text, "intent": "navigate_udhaar", "confidence": 96.0,
-                "customerName": "Cash Customer", "items": [], "totalAmount": 0.0,
+                "customerName": "Cash Customer", "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": "उधार खाता दिखाया जा रहा है।"
             }
         if words & {"orders", "order", "bills", "invoices", "ऑर्डर", "बिल"}:
             return {
                 "cleanedText": raw_text, "intent": "navigate_orders", "confidence": 96.0,
-                "customerName": "Cash Customer", "items": [], "totalAmount": 0.0,
+                "customerName": "Cash Customer", "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": "ऑर्डर और बिल दिखाए जा रहे हैं।"
             }
         if words & {"billing", "cart", "बिलिंग"}:
             return {
                 "cleanedText": raw_text, "intent": "navigate_billing", "confidence": 96.0,
-                "customerName": "Cash Customer", "items": [], "totalAmount": 0.0,
+                "customerName": "Cash Customer", "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": "बिलिंग स्क्रीन खोली जा रही है।"
             }
 
-    # Query intents (sales or customer udhaar balance)
+    # Query intents
     query_words = {"kitna", "kitni", "total", "balance", "status", "batao", "how", "what", "कितना", "कितनी", "बताओ", "कुल"}
     if words & query_words:
         if words & {"sale", "sales", "bikri", "kamai", "बिक्री", "कमाई"}:
             return {
                 "cleanedText": raw_text, "intent": "query_sales", "confidence": 96.0,
-                "customerName": "Cash Customer", "items": [], "totalAmount": 0.0,
+                "customerName": "Cash Customer", "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": "आज की बिक्री की जानकारी दिखा रहा हूँ।"
             }
         if words & {"udhaar", "udhar", "bakaya", "baaki", "baki", "khata", "उधार", "बकाया", "बाकी"}:
@@ -335,7 +481,7 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
                 customer_name = "ALL"
             return {
                 "cleanedText": raw_text, "intent": "query_udhaar", "confidence": 96.0,
-                "customerName": customer_name, "items": [], "totalAmount": 0.0,
+                "customerName": customer_name, "items": [], "unavailableItems": [], "totalAmount": 0.0,
                 "speakResponse": f"{customer_name} के उधार की जानकारी दिखा रहा हूँ।"
             }
 
@@ -343,7 +489,7 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
     stock_add_words = {"restock", "stock", "स्टॉक"}
     add_verbs = {"add", "daalo", "dalo", "badhao", "jodo", "डालो", "जोड़ो", "बढ़ाओ", "आया", "आए"}
     if (words & stock_add_words and words & add_verbs) or "restock" in words:
-        items = _parse_locally(raw_text, catalog)
+        items, missing = _parse_locally_with_missing(raw_text, catalog)
         if items:
             total_calc = round(sum(it["price"] for it in items), 2)
             return {
@@ -352,6 +498,7 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
                 "confidence": 96.0,
                 "customerName": "Stock Restock",
                 "items": items,
+                "unavailableItems": missing,
                 "totalAmount": total_calc,
                 "speakResponse": f"स्टॉक में {len(items)} आइटम जोड़ दूँ?",
             }
@@ -361,7 +508,6 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
 
 @router.post("/parse-voice", response_model=ParseResponse)
 async def ai_parse_voice(req: VoiceParseRequest):
-    # Load catalog and customers from Supabase with fallback
     catalog = []
     known_customers = []
     supabase = _get_client()
@@ -380,70 +526,84 @@ async def ai_parse_voice(req: VoiceParseRequest):
     if not catalog:
         catalog = DEFAULT_CATALOG
 
-    # 1. Check navigation, query, and stock addition voice intents
+    # 1. Miscellaneous small-talk, navigation, query, and stock addition
     nav_or_query = _parse_navigation_or_query(req.raw_text, catalog, known_customers)
     if nav_or_query:
         return nav_or_query
 
-    # 2. Check Udhaar add/repayment voice intents
+    # 2. Udhaar add/repayment voice intents
     udhaar_result = _parse_udhaar(req.raw_text, catalog, known_customers)
     if udhaar_result and (udhaar_result["totalAmount"] > 0 or udhaar_result["intent"] == "udhaar_repayment"):
         return udhaar_result
 
-    # 2. Deterministic billing parser for reliable qty & price calculation
-    local_items = _parse_locally(req.raw_text, catalog)
+    # 3. Deterministic billing parser: keeps available items, lists missing ones separately
+    local_items, missing_items = _parse_locally_with_missing(req.raw_text, catalog)
     if local_items:
         total_calc = round(sum(it["price"] for it in local_items), 2)
+        speak_msg = f"आपका बिल ₹{total_calc} का है। बना दूँ?"
+        if missing_items:
+            speak_msg = f"उपलब्ध सामान का बिल ₹{total_calc} का है। {', '.join(missing_items)} स्टॉक में नहीं है।"
         return {
             "cleanedText": req.raw_text,
             "intent": "billing",
             "confidence": 96.0,
             "customerName": "Cash Customer",
             "items": local_items,
+            "unavailableItems": missing_items,
             "totalAmount": total_calc,
-            "speakResponse": f"आपका बिल ₹{total_calc} का है। बना दूँ?",
+            "speakResponse": speak_msg,
         }
 
-    # 2. Fallback to Gemini AI for complex/unrecognized phrases
+    # 4. If only unavailable items were spoken, DO NOT fabricate a dummy ₹40 bill
+    if missing_items:
+        return {
+            "cleanedText": req.raw_text,
+            "intent": "unavailable",
+            "confidence": 92.0,
+            "customerName": "Cash Customer",
+            "items": [],
+            "unavailableItems": missing_items,
+            "totalAmount": 0.0,
+            "speakResponse": f"माफ़ कीजिए, {', '.join(missing_items)} अभी हमारी इन्वेंट्री में उपलब्ध नहीं है।",
+        }
+
+    # 5. Optional Gemini fallback for complex queries (never generates dummy bills)
     if settings.GEMINI_API_KEY:
         try:
             catalog_summary = "; ".join(
                 [f"{p.get('name', 'Item')} (Price: ₹{p.get('price', 0)}/{p.get('unit', 'unit')})" for p in catalog]
             )
-            prompt = f"""You are a Kirana Store POS AI. Parse this spoken order or udhaar ledger command: "{req.raw_text}" using this catalog: {catalog_summary}.
+            prompt = f"""You are Chhotu, a Kirana Store assistant. Input: "{req.raw_text}". Catalog: {catalog_summary}.
             Rules:
-            - Intent can be "billing", "udhaar_add" (customer taking credit/udhaar), or "udhaar_repayment" (customer paying back previous udhaar).
-            - If the customer gives a rupee amount (e.g. "20 ki chini"), set price = 20 and qty = round(20 / unit_price, 2).
-            - If the customer gives a quantity (e.g. "2 kg sugar"), set qty = 2 and price = 2 * unit_price.
-            - For udhaar_add or udhaar_repayment, extract customerName and amount accurately.
+            - Only add items that exist in the catalog into "items". Put requested items NOT in the catalog into "unavailableItems".
+            - If the input is a general question or random chat, set intent="assistant_reply", items=[], totalAmount=0, and give a helpful Hindi reply in speakResponse.
+            - NEVER invent dummy items or fake amounts like 40.
             Return ONLY valid JSON:
             {{
               "cleanedText": "{req.raw_text}",
               "intent": "billing",
-              "confidence": 98.0,
+              "confidence": 95.0,
               "customerName": "Cash Customer",
-              "items": [{{"name": "Sugar", "qty": 0.4, "unit": "kg", "price": 20}}],
-              "totalAmount": 20.0,
-              "speakResponse": "आपका बिल ₹20 का है। बना दूँ?"
+              "items": [],
+              "unavailableItems": [],
+              "totalAmount": 0.0,
+              "speakResponse": "string"
             }}"""
             ai_raw = await call_gemini_async(prompt)
             clean_json = ai_raw.replace("```json", "").replace("```", "").strip()
             parsed = json.loads(clean_json)
-            if parsed.get("items") and len(parsed["items"]) > 0:
-                return parsed
+            parsed.setdefault("unavailableItems", [])
+            return parsed
         except Exception as e:
-            print("Gemini failed, using fallback:", e)
+            print("Gemini fallback skipped:", e)
 
-    # 3. Last resort fallback if neither matched a known catalog item
-    normalized = _normalize_text(req.raw_text)
-    nums = re.findall(r"\d+(?:\.\d+)?", normalized)
-    total_calc = round(sum(float(n) for n in nums), 2) if nums else 40.0
     return {
         "cleanedText": req.raw_text,
-        "intent": "billing",
-        "confidence": 80.0,
+        "intent": "unknown",
+        "confidence": 50.0,
         "customerName": "Cash Customer",
-        "items": [{"name": "Kirana Items", "qty": 1.0, "unit": "unit", "price": total_calc}],
-        "totalAmount": total_calc,
-        "speakResponse": f"आपका बिल ₹{total_calc} का है। बना दूँ?",
+        "items": [],
+        "unavailableItems": [],
+        "totalAmount": 0.0,
+        "speakResponse": "समझ नहीं आया। कृपया आइटम और मात्रा बोलें, जैसे '2 kg sugar' या '20 ki chini'।",
     }

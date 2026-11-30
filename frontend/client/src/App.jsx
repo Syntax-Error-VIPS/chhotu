@@ -3,24 +3,29 @@ import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen,
   Sparkles, RefreshCw, X, AlertTriangle, Plus, Minus,
   RotateCcw, TrendingUp, CheckCircle2, Loader2, Moon, Sun,
-  LogOut, FileText
+  LogOut, FileText, User, Volume2, VolumeX, CloudOff
 } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import {
-  DEFAULT_USER, deriveShopId,
+  DEFAULT_USER, deriveShopId, daysUntil,
   getMockProducts, getMockCustomers, getMockLedger, getMockOrders,
   loadStorage, saveStorage
 } from './data/mockData';
 import { parseVoiceLocally } from './utils/voiceParser';
+import { getSyncQueue, enqueueSync, flushSyncQueue } from './utils/offlineSync';
 import {
   parseBillItems, exportBillPdf, exportAllBillsPdf, exportInventoryPdf,
-  shareBillOnWhatsApp, shareUdhaarReminderOnWhatsApp
+  exportDayEndPdf, exportBillsCsv, exportInventoryCsv, exportLedgerCsv,
+  exportFullBackupJson, shareBillOnWhatsApp, shareUdhaarReminderOnWhatsApp,
+  shareDayEndSummaryOnWhatsApp
 } from './utils/exportBill';
 import AuthScreen from './components/AuthScreen';
 import BillingTab from './components/BillingTab';
 import StockTab from './components/StockTab';
 import OrdersTab from './components/OrdersTab';
 import UdhaarTab from './components/UdhaarTab';
+import ProfileTab from './components/ProfileTab';
+import CustomerOrderView from './components/CustomerOrderView';
 import ReceiptModal from './components/ReceiptModal';
 
 const SAMPLE_VOICE_CHIPS = [
@@ -31,8 +36,21 @@ const SAMPLE_VOICE_CHIPS = [
   "stock dikhao"
 ];
 
+async function sha256Hex(text) {
+  try {
+    if (window.crypto?.subtle) {
+      const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fallback below
+  }
+  return `plain:${text}`;
+}
+
 export default function App() {
   const [isDarkMode, setIsDarkMode] = useState(() => loadStorage('chhotu_pos_dark', false));
+  const [isMuted, setIsMuted] = useState(() => loadStorage('chhotu_pos_muted', false));
   const [registeredUsers, setRegisteredUsers] = useState(() => loadStorage('chhotu_pos_users', [DEFAULT_USER]));
   const [currentUser, setCurrentUser] = useState(() => loadStorage('chhotu_pos_session', null));
   const [isLoggedIn, setIsLoggedIn] = useState(() => Boolean(loadStorage('chhotu_pos_session', null)));
@@ -49,7 +67,10 @@ export default function App() {
   const [currentLang, setCurrentLang] = useState(() => loadStorage('chhotu_pos_lang', 'hi'));
   const uiLabels = TRANSLATIONS[currentLang] || TRANSLATIONS.hi;
 
-  const shopId = useMemo(() => deriveShopId(currentUser), [currentUser]);
+  const urlOrderShopId = useMemo(() => new URLSearchParams(window.location.search).get('order'), []);
+  const [customerOrderPreview, setCustomerOrderPreview] = useState(Boolean(urlOrderShopId));
+
+  const shopId = useMemo(() => urlOrderShopId || deriveShopId(currentUser), [urlOrderShopId, currentUser]);
   const storageKey = (name) => `chhotu_pos_${shopId}_${name}`;
 
   // Store Data State
@@ -58,12 +79,16 @@ export default function App() {
   const [ledger, setLedger] = useState([]);
   const [bills, setBills] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
-  // Cart, Receipt & Udhaar Forms
+  // Cart, Discount, GST, Receipt & Udhaar Forms
   const [cart, setCart] = useState([]);
   const [inventorySearch, setInventorySearch] = useState('');
   const [orderCustomer, setOrderCustomer] = useState('Cash Customer');
   const [paymentMode, setPaymentMode] = useState('cash');
+  const [discountInput, setDiscountInput] = useState('');
+  const [discountMode, setDiscountMode] = useState('flat');
+  const [gstRate, setGstRate] = useState(0);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [udhaarForm, setUdhaarForm] = useState({ customerName: '', amount: '', type: 'credit', note: '' });
   const [previewBill, setPreviewBill] = useState(null);
@@ -78,14 +103,16 @@ export default function App() {
   const [manualInputOpen, setManualInputOpen] = useState(false);
   const [manualText, setManualText] = useState('');
   const recognitionRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   useEffect(() => { saveStorage('chhotu_pos_dark', isDarkMode); }, [isDarkMode]);
+  useEffect(() => { saveStorage('chhotu_pos_muted', isMuted); }, [isMuted]);
   useEffect(() => { saveStorage('chhotu_pos_lang', currentLang); }, [currentLang]);
   useEffect(() => { saveStorage('chhotu_pos_users', registeredUsers); }, [registeredUsers]);
   useEffect(() => { saveStorage('chhotu_pos_session', isLoggedIn ? currentUser : null); }, [isLoggedIn, currentUser]);
 
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (!isLoggedIn && !urlOrderShopId) return;
     const cachedProducts = loadStorage(storageKey('products'), null);
     const cachedCustomers = loadStorage(storageKey('customers'), null);
     const cachedLedger = loadStorage(storageKey('ledger'), null);
@@ -97,18 +124,52 @@ export default function App() {
     setLedger(Array.isArray(cachedLedger) ? cachedLedger : getMockLedger());
     setBills(Array.isArray(cachedBills) ? cachedBills : []);
     setOrders(Array.isArray(cachedOrders) ? cachedOrders : getMockOrders());
+    setPendingSyncCount(getSyncQueue(shopId).length);
     setCart([]);
     setLastAction(null);
     setConfirmationPending(null);
 
     fetchAllData(!cachedProducts);
-  }, [isLoggedIn, shopId]);
+  }, [isLoggedIn, shopId, urlOrderShopId]);
 
   useEffect(() => { if (isLoggedIn && products.length > 0) saveStorage(storageKey('products'), products); }, [products, isLoggedIn, shopId]);
   useEffect(() => { if (isLoggedIn && customers.length > 0) saveStorage(storageKey('customers'), customers); }, [customers, isLoggedIn, shopId]);
   useEffect(() => { if (isLoggedIn) saveStorage(storageKey('ledger'), ledger); }, [ledger, isLoggedIn, shopId]);
   useEffect(() => { if (isLoggedIn) saveStorage(storageKey('bills'), bills); }, [bills, isLoggedIn, shopId]);
   useEffect(() => { if (isLoggedIn) saveStorage(storageKey('orders'), orders); }, [orders, isLoggedIn, shopId]);
+
+  // Auto-flush offline sync queue when browser returns online
+  useEffect(() => {
+    const handleOnline = async () => {
+      const { flushed, remaining } = await flushSyncQueue(shopId);
+      setPendingSyncCount(remaining.length);
+      if (flushed > 0) notifySuccess(`Synced ${flushed} offline action(s) to server.`);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [shopId]);
+
+  // Global keyboard shortcuts (Space = mic, / = search, Enter = confirm pending)
+  useEffect(() => {
+    if (!isLoggedIn || customerOrderPreview) return;
+    const onKeyDown = (e) => {
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (e.key === '/' && !typing) {
+        e.preventDefault();
+        setActiveTab('billing');
+        setTimeout(() => searchInputRef.current?.focus(), 60);
+      } else if (e.code === 'Space' && !typing && activeTab === 'home' && !previewBill) {
+        e.preventDefault();
+        startListening();
+      } else if (e.key === 'Enter' && !typing && confirmationPending) {
+        e.preventDefault();
+        handleConfirmHaan();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const fetchAllData = async (allowMockFallback = true) => {
     try {
@@ -132,12 +193,55 @@ export default function App() {
     }
   };
 
-  const lowStockCount = useMemo(() => products.filter(p => Number(p.stock) < 10).length, [products]);
+  const apiWriteOrQueue = async (url, method, body) => {
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch {
+      const nextQueue = enqueueSync(shopId, { url, method, body });
+      setPendingSyncCount(nextQueue.length);
+      return null;
+    }
+  };
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const lowStockItems = useMemo(() => products.filter(p => Number(p.stock) < 10), [products]);
+  const lowStockCount = lowStockItems.length;
+
+  const dayEndSummary = useMemo(() => {
+    const todaysBills = bills.filter(b => (b.date || b.created_at || todayStr).slice(0, 10) === todayStr);
+    const salesTotal = Number(todaysBills.reduce((s, b) => s + Number(b.total || 0), 0).toFixed(2));
+    let estCost = 0;
+    todaysBills.forEach(b => {
+      parseBillItems(b.items).forEach(it => {
+        const prod = products.find(p => p.name === it.name);
+        const unitCost = it.cost_price != null ? Number(it.cost_price) : (prod?.cost_price != null ? Number(prod.cost_price) : Number(it.price || 0) * 0.85 / Math.max(1, Number(it.qty || 1)));
+        estCost += unitCost * Number(it.qty || 1);
+      });
+    });
+    const estProfit = Number(Math.max(0, salesTotal - estCost).toFixed(2));
+    const todaysLedger = ledger.filter(l => (l.created_at || todayStr).slice(0, 10) === todayStr);
+    const creditToday = Number(todaysLedger.filter(l => l.type === 'credit').reduce((s, l) => s + Number(l.amount || 0), 0).toFixed(2));
+    const collectedToday = Number(todaysLedger.filter(l => l.type === 'payment').reduce((s, l) => s + Number(l.amount || 0), 0).toFixed(2));
+    const totalOutstanding = Number(customers.reduce((s, c) => s + Number(c.balance || 0), 0).toFixed(2));
+    return {
+      billCount: todaysBills.length,
+      salesTotal,
+      estProfit,
+      creditToday,
+      collectedToday,
+      totalOutstanding
+    };
+  }, [bills, ledger, customers, products, todayStr]);
 
   const dynamicSuggestions = useMemo(() => {
     const list = [];
-    const lowStockItems = products.filter(p => Number(p.stock) < 10);
-    lowStockItems.slice(0, 3).forEach(p => {
+    lowStockItems.slice(0, 2).forEach(p => {
       list.push({
         id: `low-${p.id}`,
         type: 'restock',
@@ -146,6 +250,17 @@ export default function App() {
         desc: `Only ${p.stock} ${p.unit} remaining. Restock recommended.`
       });
     });
+
+    const expiringSoon = products.filter(p => daysUntil(p.expiry) <= 45);
+    if (expiringSoon.length > 0) {
+      const ex = expiringSoon[0];
+      list.push({
+        id: `exp-${ex.id}`,
+        type: 'expiry',
+        title: `${ex.name} Expiring in ${daysUntil(ex.expiry)}d`,
+        desc: `Clear ${ex.stock} ${ex.unit} (${ex.expiry}) with a quick bundle discount.`
+      });
+    }
 
     if (bills.length > 0) {
       const counts = {};
@@ -168,11 +283,11 @@ export default function App() {
         id: 'healthy',
         type: 'trend',
         title: 'Inventory Levels Healthy',
-        desc: `All ${products.length} items are well stocked above alert threshold.`
+        desc: `All ${products.length} items are well stocked and fresh.`
       });
     }
     return list;
-  }, [products, bills]);
+  }, [products, lowStockItems, bills]);
 
   const notifySuccess = (msg) => {
     setSuccessMsg(msg);
@@ -180,6 +295,7 @@ export default function App() {
   };
 
   const speak = (text) => {
+    if (isMuted) return;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
@@ -188,9 +304,10 @@ export default function App() {
     }
   };
 
-  const saveUndoSnapshot = (label) => {
+  const saveUndoSnapshot = (label, backendUndo = null) => {
     setLastAction({
       label,
+      backendUndo,
       products: products.map(p => ({ ...p })),
       customers: customers.map(c => ({ ...c })),
       ledger: ledger.map(l => ({ ...l })),
@@ -198,12 +315,15 @@ export default function App() {
     });
   };
 
-  const handleUndo = () => {
+  const handleUndo = async () => {
     if (!lastAction) return;
     setProducts(lastAction.products);
     setCustomers(lastAction.customers);
     setLedger(lastAction.ledger);
     setBills(lastAction.bills);
+    if (lastAction.backendUndo?.url) {
+      apiWriteOrQueue(lastAction.backendUndo.url, lastAction.backendUndo.method || 'DELETE', lastAction.backendUndo.body);
+    }
     notifySuccess(`Undid: ${lastAction.label}`);
     speak("आख़िरी बदलाव वापस ले लिया गया है।");
     setLastAction(null);
@@ -264,6 +384,25 @@ export default function App() {
   };
 
   const handleImmediateVoiceIntent = (result) => {
+    if (result.intent === 'assistant_reply') {
+      speak(result.speakResponse);
+      notifySuccess(result.speakResponse);
+      return true;
+    }
+    if (result.intent === 'unavailable') {
+      const missingList = (result.unavailableItems || []).join(', ');
+      const msg = missingList
+        ? `Not available in inventory: ${missingList}`
+        : result.speakResponse;
+      setErrorMsg(msg);
+      speak(result.speakResponse);
+      return true;
+    }
+    if (result.intent === 'unknown') {
+      setErrorMsg(result.speakResponse || "Could not understand command. Try e.g. '2 kg sugar'.");
+      speak(result.speakResponse);
+      return true;
+    }
     if (result.intent === 'navigate_stock') {
       setStockInitialFilter('All');
       setActiveTab('stock'); speak(result.speakResponse); notifySuccess('Opened Stock'); return true;
@@ -278,17 +417,15 @@ export default function App() {
       setActiveTab('billing'); speak(result.speakResponse); notifySuccess('Opened Billing'); return true;
     }
     if (result.intent === 'query_sales') {
-      const salesTotal = bills.reduce((s, b) => s + Number(b.total || 0), 0);
-      notifySuccess(`Today's total sales: ₹${salesTotal} (${bills.length} bills)`);
-      speak(`आज की कुल बिक्री ₹${salesTotal} है।`);
+      notifySuccess(`Today's sales: ₹${dayEndSummary.salesTotal} (${dayEndSummary.billCount} bills)`);
+      speak(`आज की कुल बिक्री ₹${dayEndSummary.salesTotal} है।`);
       return true;
     }
     if (result.intent === 'query_udhaar') {
       const target = result.customerName;
       if (!target || target === 'ALL') {
-        const totalU = customers.reduce((s, c) => s + Number(c.balance || 0), 0);
-        notifySuccess(`Total outstanding Udhaar: ₹${totalU}`);
-        speak(`कुल बकाया उधार ₹${totalU} है।`);
+        notifySuccess(`Total outstanding Udhaar: ₹${dayEndSummary.totalOutstanding}`);
+        speak(`कुल बकाया उधार ₹${dayEndSummary.totalOutstanding} है।`);
       } else {
         const cust = customers.find(c => c.name.toLowerCase() === target.toLowerCase());
         const bal = cust ? Number(cust.balance || 0) : 0;
@@ -348,11 +485,15 @@ export default function App() {
     } finally { setAiProcessing(false); }
   };
 
-  const applyOrderLocally = (customerName, orderItems, totalAmount) => {
+  const applyOrderLocally = (customerName, orderItems, totalAmount, extras = {}) => {
     const newBill = {
-      id: Date.now(),
+      id: extras.id || Date.now(),
       customer_name: customerName || 'Cash Customer',
       items: orderItems,
+      subtotal: extras.subtotal ?? totalAmount,
+      discount: extras.discount ?? 0,
+      gst_rate: extras.gstRate ?? 0,
+      gst_amount: extras.gstAmount ?? 0,
       total: totalAmount,
       date: new Date().toISOString()
     };
@@ -362,9 +503,10 @@ export default function App() {
       if (!ordered) return prod;
       return { ...prod, stock: Math.max(0, Number((prod.stock - ordered.qty).toFixed(2))) };
     }));
+    return newBill;
   };
 
-  const applyUdhaarLocally = (customerName, amount, type, note, orderItems = []) => {
+  const applyUdhaarLocally = (customerName, amount, type, note, orderItems = [], entryId = null) => {
     const cleanName = (customerName || 'Walk-in Customer').trim();
     const numericAmt = Number(parseFloat(amount || 0).toFixed(2));
     if (numericAmt <= 0) return;
@@ -388,7 +530,7 @@ export default function App() {
 
     setLedger(prev => [
       {
-        id: Date.now(),
+        id: entryId || Date.now(),
         customer_name: cleanName,
         amount: numericAmt,
         type,
@@ -412,23 +554,19 @@ export default function App() {
       setErrorMsg('Enter a valid customer name and amount.');
       return;
     }
-    saveUndoSnapshot(`${type === 'credit' ? 'Add Udhaar' : 'Payment'} ₹${numericAmt}`);
-    try {
-      await fetch('/api/ledger', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shop_id: shopId,
-          customer_name: customerName.trim(),
-          amount: numericAmt,
-          type,
-          note: note || (type === 'credit' ? 'Udhaar entry' : 'Udhaar payment')
-        })
-      });
-    } catch (e) {
-      console.error('Ledger API fallback:', e);
-    }
-    applyUdhaarLocally(customerName, numericAmt, type, note, orderItems);
+    const resp = await apiWriteOrQueue('/api/ledger', 'POST', {
+      shop_id: shopId,
+      customer_name: customerName.trim(),
+      amount: numericAmt,
+      type,
+      note: note || (type === 'credit' ? 'Udhaar entry' : 'Udhaar payment')
+    });
+    const entryId = resp?.id || Date.now();
+    saveUndoSnapshot(
+      `${type === 'credit' ? 'Add Udhaar' : 'Payment'} ₹${numericAmt}`,
+      resp?.id ? { method: 'DELETE', url: `/api/ledger/${resp.id}` } : null
+    );
+    applyUdhaarLocally(customerName, numericAmt, type, note, orderItems, entryId);
     if (type === 'credit') {
       notifySuccess(`₹${numericAmt} udhaar added for ${customerName.trim()}.`);
       speak(`${customerName.trim()} के खाते में ₹${numericAmt} उधार लिख दिए गए।`);
@@ -436,6 +574,12 @@ export default function App() {
       notifySuccess(`₹${numericAmt} payment recorded for ${customerName.trim()}.`);
       speak(`${customerName.trim()} के ₹${numericAmt} जमा दर्ज हो गए।`);
     }
+  };
+
+  const handleUpdateCustomerPhone = async (customerId, phone) => {
+    setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, phone } : c));
+    await apiWriteOrQueue(`/api/customers/${customerId}`, 'PUT', { phone });
+    notifySuccess('Customer phone updated.');
   };
 
   const addToCart = (product) => {
@@ -463,7 +607,7 @@ export default function App() {
 
   const removeFromCart = (productId) => setCart(prev => prev.filter(item => item.id !== productId));
 
-  const handlePlaceCartOrder = async () => {
+  const handlePlaceCartOrder = async (totals) => {
     if (cart.length === 0 || placingOrder) return;
     setPlacingOrder(true);
     setErrorMsg(null);
@@ -471,24 +615,30 @@ export default function App() {
       name: item.name,
       qty: item.qty,
       unit: item.unit,
-      price: Number((item.price * item.qty).toFixed(2))
+      price: Number((item.price * item.qty).toFixed(2)),
+      cost_price: item.cost_price ?? Number((item.price * 0.85).toFixed(2))
     }));
-    const totalAmount = Number(orderItems.reduce((sum, it) => sum + it.price, 0).toFixed(2));
+    const totalAmount = totals?.total ?? Number(orderItems.reduce((sum, it) => sum + it.price, 0).toFixed(2));
     const customerName = paymentMode === 'udhaar' && orderCustomer === 'Cash Customer'
       ? (customers[0]?.name || 'Ramesh')
       : (orderCustomer || 'Cash Customer');
 
-    saveUndoSnapshot(`Order ₹${totalAmount} (${orderItems.length} items)`);
+    const resp = await apiWriteOrQueue('/api/bills', 'POST', {
+      shop_id: shopId,
+      customer_name: customerName,
+      items: orderItems,
+      subtotal: totals?.subtotal ?? totalAmount,
+      discount: totals?.discount ?? 0,
+      gst_rate: totals?.gstRate ?? 0,
+      gst_amount: totals?.gstAmount ?? 0,
+      total: totalAmount
+    });
+    const createdBillId = Array.isArray(resp) ? resp[0]?.id : resp?.id;
 
-    try {
-      await fetch('/api/bills', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shop_id: shopId, customer_name: customerName, items: orderItems, total: totalAmount })
-      });
-    } catch (e) {
-      console.error('Bill API fallback:', e);
-    }
+    saveUndoSnapshot(
+      `Order ₹${totalAmount} (${orderItems.length} items)`,
+      createdBillId ? { method: 'DELETE', url: `/api/bills/${createdBillId}` } : null
+    );
 
     if (paymentMode === 'udhaar') {
       await recordUdhaarTransaction({
@@ -499,12 +649,14 @@ export default function App() {
         orderItems
       });
     } else {
-      applyOrderLocally(customerName, orderItems, totalAmount);
+      applyOrderLocally(customerName, orderItems, totalAmount, { ...totals, id: createdBillId });
       notifySuccess(`Order placed (${orderItems.length} items) • ₹${totalAmount}`);
       speak(`${orderItems.length} आइटम का ₹${totalAmount} का बिल बन गया है।`);
     }
 
     setCart([]);
+    setDiscountInput('');
+    setGstRate(0);
     setOrderCustomer('Cash Customer');
     setPaymentMode('cash');
     setPlacingOrder(false);
@@ -514,26 +666,14 @@ export default function App() {
     saveUndoSnapshot(`Restock ${product.name} +${qtyToAdd}`);
     const nextStock = Number((Number(product.stock) + Number(qtyToAdd)).toFixed(2));
     setProducts(prev => prev.map(p => p.id === product.id ? { ...p, stock: nextStock } : p));
-    try {
-      await fetch(`/api/products/${product.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stock: nextStock })
-      });
-    } catch (e) { console.error(e); }
+    await apiWriteOrQueue(`/api/products/${product.id}`, 'PUT', { stock: nextStock });
     notifySuccess(`Restocked ${product.name} (+${qtyToAdd} ${product.unit})`);
   };
 
   const handleUpdateProduct = async (productId, updates) => {
     saveUndoSnapshot('Update Product');
     setProducts(prev => prev.map(p => p.id === productId ? { ...p, ...updates } : p));
-    try {
-      await fetch(`/api/products/${productId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
-      });
-    } catch (e) { console.error(e); }
+    await apiWriteOrQueue(`/api/products/${productId}`, 'PUT', updates);
     notifySuccess('Product updated.');
   };
 
@@ -541,13 +681,7 @@ export default function App() {
     const item = { ...newProd, id: Date.now() };
     saveUndoSnapshot(`Add ${newProd.name}`);
     setProducts(prev => [item, ...prev]);
-    try {
-      await fetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...item, shop_id: shopId })
-      });
-    } catch (e) { console.error(e); }
+    await apiWriteOrQueue('/api/products', 'POST', { ...newProd, shop_id: shopId });
     notifySuccess(`Added ${newProd.name} to inventory.`);
   };
 
@@ -556,31 +690,38 @@ export default function App() {
     saveUndoSnapshot(`Complete Order #${order.id}`);
     setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'Completed' } : o));
     applyOrderLocally(order.customer_name, items, Number(order.total || 0));
-    try {
-      await fetch(`/api/orders/${order.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Completed' })
-      });
-      await fetch('/api/bills', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shop_id: shopId, customer_name: order.customer_name, items, total: order.total })
-      });
-    } catch (e) { console.error(e); }
+    await apiWriteOrQueue(`/api/orders/${order.id}`, 'PUT', { status: 'Completed' });
+    await apiWriteOrQueue('/api/bills', 'POST', {
+      shop_id: shopId,
+      customer_name: order.customer_name,
+      items,
+      total: order.total
+    });
     notifySuccess(`Order #${order.id} delivered & billed (₹${order.total}).`);
   };
 
   const handleCancelPendingOrder = async (orderId) => {
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'Cancelled' } : o));
-    try {
-      await fetch(`/api/orders/${orderId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Cancelled' })
-      });
-    } catch (e) { console.error(e); }
+    await apiWriteOrQueue(`/api/orders/${orderId}`, 'PUT', { status: 'Cancelled' });
     notifySuccess(`Order #${orderId} cancelled.`);
+  };
+
+  const handleCustomerSelfOrder = async (orderPayload) => {
+    const resp = await apiWriteOrQueue('/api/orders', 'POST', orderPayload);
+    const created = Array.isArray(resp) ? resp[0] : resp;
+    setOrders(prev => [
+      {
+        id: created?.id || Date.now(),
+        customer_name: orderPayload.customer_name,
+        phone: orderPayload.phone,
+        items: orderPayload.items,
+        total: orderPayload.total,
+        status: 'Pending',
+        created_at: new Date().toISOString()
+      },
+      ...prev
+    ]);
+    notifySuccess(`New order received from ${orderPayload.customer_name}!`);
   };
 
   const adjustPendingItemQty = (index, delta) => {
@@ -605,13 +746,15 @@ export default function App() {
     const finalTotal = Number(total || totalAmount || 0);
     try {
       if (intent === 'billing') {
-        saveUndoSnapshot(`Bill ₹${finalTotal}`);
-        await fetch('/api/bills', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ shop_id: shopId, customer_name: customerName, items, total: finalTotal })
+        const resp = await apiWriteOrQueue('/api/bills', 'POST', {
+          shop_id: shopId,
+          customer_name: customerName,
+          items,
+          total: finalTotal
         });
-        applyOrderLocally(customerName, items || [], finalTotal);
+        const createdId = Array.isArray(resp) ? resp[0]?.id : resp?.id;
+        saveUndoSnapshot(`Bill ₹${finalTotal}`, createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null);
+        applyOrderLocally(customerName, items || [], finalTotal, { id: createdId });
         notifySuccess(`Bill of ₹${finalTotal} generated.`);
         speak(`₹${finalTotal} का बिल बन गया है।`);
       } else if (intent === 'udhaar_add') {
@@ -639,22 +782,73 @@ export default function App() {
         notifySuccess(`Added ${(items || []).length} item(s) to stock.`);
         speak("स्टॉक अपडेट हो गया है।");
       }
-    } catch (e) {
+    } catch {
       setErrorMsg("Error updating data.");
     }
     setConfirmationPending(null);
   };
 
-  const handleSignup = (e) => {
+  const handleUpdateProfile = async (updates) => {
+    const updatedUser = { ...currentUser, ...updates };
+    setCurrentUser(updatedUser);
+    setRegisteredUsers(prev => prev.map(u => (
+      (u.phone === currentUser?.phone || u.email === currentUser?.email) ? { ...u, ...updates } : u
+    )));
+    await apiWriteOrQueue(`/api/auth/profile/${encodeURIComponent(shopId)}`, 'PUT', updates);
+    notifySuccess('Profile details saved.');
+  };
+
+  const handleImportBackupJson = (data) => {
+    saveUndoSnapshot('Restore JSON Backup');
+    if (Array.isArray(data.products)) setProducts(data.products);
+    if (Array.isArray(data.customers)) setCustomers(data.customers);
+    if (Array.isArray(data.ledger)) setLedger(data.ledger);
+    if (Array.isArray(data.bills)) setBills(data.bills);
+    if (Array.isArray(data.orders)) setOrders(data.orders);
+    notifySuccess('Store backup restored!');
+  };
+
+  const handleSignup = async (e) => {
     e.preventDefault();
     setAuthError('');
     if (!signupInput.name || !signupInput.shopName || !signupInput.phone || !signupInput.email || !signupInput.password) {
       setAuthError('Please fill in all mandatory fields.');
       return;
     }
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(signupInput)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const pwHash = await sha256Hex(signupInput.password);
+        const user = { ...data.user, passwordHash: pwHash };
+        setRegisteredUsers(prev => [...prev, user]);
+        setCurrentUser(user);
+        setIsLoggedIn(true);
+        notifySuccess(`Welcome, ${user.name}!`);
+        return;
+      }
+      if (res.status === 409) {
+        setAuthError('Account already exists with this phone or email.');
+        return;
+      }
+    } catch {
+      // Offline fallback below
+    }
+
+    const pwHash = await sha256Hex(signupInput.password);
     const newUser = {
-      ...signupInput,
+      name: signupInput.name.trim(),
+      shopName: signupInput.shopName.trim(),
+      email: signupInput.email.trim().toLowerCase(),
+      phone: signupInput.phone.trim(),
+      passwordHash: pwHash,
+      gstin: signupInput.gstin || '',
       upiId: signupInput.upiId || `${signupInput.phone}@upi`,
+      address: '',
       shopId: deriveShopId(signupInput)
     };
     setRegisteredUsers(prev => [...prev, newUser]);
@@ -663,19 +857,54 @@ export default function App() {
     notifySuccess(`Welcome, ${newUser.name}!`);
   };
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
-    const found = registeredUsers.find(
-      u => (u.phone === loginInput.identifier || u.email === loginInput.identifier) && u.password === loginInput.password
-    );
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(loginInput)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCurrentUser(data.user);
+        setIsLoggedIn(true);
+        return;
+      }
+    } catch {
+      // Offline fallback below
+    }
+
+    const pwHash = await sha256Hex(loginInput.password);
+    const ident = loginInput.identifier.trim().toLowerCase();
+    const found = registeredUsers.find(u => {
+      const matchIdent = u.phone === loginInput.identifier.trim() || u.email?.toLowerCase() === ident;
+      if (!matchIdent) return false;
+      if (u.passwordHash) return u.passwordHash === pwHash;
+      return u.password === loginInput.password;
+    });
     if (found) {
-      setCurrentUser(found);
+      const { password: _omit, ...safeUser } = found;
+      setCurrentUser(safeUser);
       setIsLoggedIn(true);
     } else {
       setAuthError('Invalid credentials.');
     }
   };
+
+  if (customerOrderPreview) {
+    return (
+      <CustomerOrderView
+        shopName={currentUser?.shopName || 'Chhotu Kirana Store'}
+        shopId={shopId}
+        products={products}
+        isDarkMode={isDarkMode}
+        onSubmitOrder={handleCustomerSelfOrder}
+        onBackToPos={isLoggedIn ? () => setCustomerOrderPreview(false) : null}
+      />
+    );
+  }
 
   if (!isLoggedIn) {
     return (
@@ -701,7 +930,8 @@ export default function App() {
     { id: 'billing', icon: ShoppingCart, label: uiLabels.billingTab, badge: cart.reduce((s, it) => s + it.qty, 0) },
     { id: 'stock', icon: Package, label: uiLabels.stockTab, badge: lowStockCount > 0 ? lowStockCount : 0 },
     { id: 'orders', icon: FileText, label: uiLabels.ordersTab, badge: bills.length },
-    { id: 'udhaar', icon: BookOpen, label: uiLabels.udhaarTab }
+    { id: 'udhaar', icon: BookOpen, label: uiLabels.udhaarTab },
+    { id: 'profile', icon: User, label: uiLabels.profileTab }
   ];
 
   const shellCanvas = isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F8FAFC] text-[#0F172A]';
@@ -711,8 +941,8 @@ export default function App() {
 
   return (
     <div className={`min-h-screen ${shellCanvas} flex flex-col items-center transition-colors duration-300 md:py-6 md:px-4`}>
-      {/* Floating Toasts (zero layout jump) */}
-      <div className="fixed top-20 right-4 left-4 md:left-auto md:w-80 z-50 pointer-events-none flex flex-col gap-2 items-center md:items-end">
+      {/* Floating Toasts */}
+      <div className="fixed top-20 right-4 left-4 md:left-auto md:w-80 z-50 pointer-events-none flex flex-col gap-2 items-center md:items-end" aria-live="polite">
         {errorMsg && (
           <div className="pointer-events-auto w-full bg-red-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center justify-between gap-2">
             <div className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /><span>{errorMsg}</span></div>
@@ -727,24 +957,21 @@ export default function App() {
         )}
       </div>
 
-      {/* Main Responsive Shell: max-w-md on mobile, max-w-5xl on desktop */}
       <div className={`w-full max-w-md md:max-w-5xl min-h-screen md:min-h-[88vh] md:rounded-3xl border-x md:border flex flex-col relative pb-24 md:pb-6 overflow-hidden ${shellMain}`}>
-
         {/* Header */}
         <header className={`px-5 md:px-7 py-4 border-b flex flex-col gap-3 sticky top-0 backdrop-blur-md z-30 ${isDarkMode ? 'bg-slate-950/90 border-slate-800' : 'bg-white/90 border-slate-100'}`}>
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 flex items-center justify-center text-lg shadow-sm shrink-0">
+            <button onClick={() => setActiveTab('profile')} className="flex items-center gap-3 min-w-0 text-left group">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 flex items-center justify-center text-lg shadow-sm shrink-0 group-hover:scale-105 transition-transform">
                 🛒
               </div>
               <div className="min-w-0">
-                <h2 className="font-bold text-sm leading-none truncate">{currentUser?.shopName}</h2>
+                <h2 className="font-bold text-sm leading-none truncate group-hover:text-amber-500 transition-colors">{currentUser?.shopName}</h2>
                 <p className="text-[11px] text-slate-400 mt-1 truncate">{currentUser?.name} • {shopId}</p>
               </div>
-            </div>
+            </button>
 
-            {/* Desktop Tab Bar */}
-            <nav className="hidden md:flex items-center gap-1.5">
+            <nav className="hidden md:flex items-center gap-1">
               {navTabs.map(tab => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
@@ -755,7 +982,7 @@ export default function App() {
                       if (tab.id === 'stock') setStockInitialFilter('All');
                       setActiveTab(tab.id);
                     }}
-                    className={`relative flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold transition-all ${
                       active
                         ? 'bg-amber-500 text-slate-950 shadow-sm'
                         : (isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100')
@@ -776,6 +1003,9 @@ export default function App() {
             </nav>
 
             <div className="flex items-center gap-1 shrink-0">
+              <button onClick={() => setIsMuted(!isMuted)} className="p-2 rounded-full hover:bg-slate-500/10 text-slate-400 transition-colors" aria-label="Toggle voice mute">
+                {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+              </button>
               <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-2 rounded-full hover:bg-slate-500/10 text-slate-400 transition-colors" aria-label="Toggle theme">
                 {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
               </button>
@@ -805,6 +1035,19 @@ export default function App() {
             <div className={`px-3 py-1 rounded-full border text-[9px] font-bold text-slate-400 whitespace-nowrap uppercase tracking-widest ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
               GST: {currentUser?.gstin || 'N/A'}
             </div>
+            {pendingSyncCount > 0 && (
+              <button
+                onClick={async () => {
+                  const { flushed, remaining } = await flushSyncQueue(shopId);
+                  setPendingSyncCount(remaining.length);
+                  if (flushed > 0) notifySuccess(`Synced ${flushed} item(s).`);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap"
+              >
+                <CloudOff className="w-3 h-3" />
+                Pending Sync ({pendingSyncCount})
+              </button>
+            )}
             {lastAction && (
               <button
                 onClick={handleUndo}
@@ -823,7 +1066,6 @@ export default function App() {
         <main className="flex-1 p-5 md:p-7 overflow-y-auto">
           {activeTab === 'home' && (
             <div className="md:grid md:grid-cols-12 md:gap-8 space-y-8 md:space-y-0">
-              {/* Left Column: 3-card Clickable KPI Strip + Mic Hero + Sample Voice Chips */}
               <div className="md:col-span-7 space-y-8">
                 <div className="grid grid-cols-3 gap-3">
                   <button
@@ -831,14 +1073,16 @@ export default function App() {
                     className={`p-4 border rounded-2xl text-left transition-all hover:border-amber-400 ${cardBg}`}
                   >
                     <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.todaySales}</span>
-                    <p className="text-lg md:text-xl font-extrabold mt-1 tabular-nums">₹{bills.reduce((s, b) => s + Number(b.total || 0), 0)}</p>
+                    <p className="text-lg md:text-xl font-extrabold mt-1 tabular-nums">₹{dayEndSummary.salesTotal}</p>
+                    <p className="text-[10px] text-emerald-500 font-semibold mt-0.5 tabular-nums">Profit ₹{dayEndSummary.estProfit}</p>
                   </button>
                   <button
                     onClick={() => setActiveTab('udhaar')}
                     className={`p-4 border rounded-2xl text-left transition-all hover:border-red-400 ${cardBg}`}
                   >
                     <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.totalUdhaar}</span>
-                    <p className="text-lg md:text-xl font-extrabold mt-1 text-red-500 tabular-nums">₹{customers.reduce((s, c) => s + Number(c.balance || 0), 0)}</p>
+                    <p className="text-lg md:text-xl font-extrabold mt-1 text-red-500 tabular-nums">₹{dayEndSummary.totalOutstanding}</p>
+                    <p className="text-[10px] text-slate-400 font-medium mt-0.5">{customers.filter(c => c.balance > 0).length} active</p>
                   </button>
                   <button
                     onClick={() => {
@@ -851,10 +1095,11 @@ export default function App() {
                     <p className={`text-lg md:text-xl font-extrabold mt-1 tabular-nums ${lowStockCount > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
                       {lowStockCount} <span className="text-[10px] font-semibold">items</span>
                     </p>
+                    <p className="text-[10px] text-slate-400 font-medium mt-0.5">Tap to restock</p>
                   </button>
                 </div>
 
-                {/* Mic Hero with 5-bar Audio Waveform */}
+                {/* Mic Hero */}
                 <div className={`py-8 px-5 border rounded-3xl flex flex-col items-center space-y-5 ${cardBg}`}>
                   <button
                     onClick={startListening}
@@ -877,11 +1122,7 @@ export default function App() {
                     <div className="flex items-center gap-3 px-4 py-1.5 rounded-full bg-red-500/10 border border-red-500/30">
                       <div className="flex items-center gap-1 h-4">
                         {[0, 0.15, 0.3, 0.15, 0].map((delay, idx) => (
-                          <span
-                            key={idx}
-                            className="w-1 h-4 bg-red-500 rounded-full voice-bar"
-                            style={{ animationDelay: `${delay}s` }}
-                          />
+                          <span key={idx} className="w-1 h-4 bg-red-500 rounded-full voice-bar" style={{ animationDelay: `${delay}s` }} />
                         ))}
                       </div>
                       <span className="text-[11px] font-bold text-red-500">Listening… Tap to stop</span>
@@ -893,7 +1134,6 @@ export default function App() {
                     <p className="text-xs text-slate-400 italic">"{uiLabels.speakDesc}"</p>
                   </div>
 
-                  {/* One-Tap Sample Voice Chips */}
                   <div className="flex flex-wrap justify-center gap-1.5 pt-1">
                     {SAMPLE_VOICE_CHIPS.map(chip => (
                       <button
@@ -915,7 +1155,7 @@ export default function App() {
                   </div>
 
                   {(transcript || interimTranscript) && (
-                    <div className={`px-5 py-3 rounded-2xl text-sm border max-w-full text-center font-medium ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                    <div aria-live="polite" className={`px-5 py-3 rounded-2xl text-sm border max-w-full text-center font-medium ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
                       {interimTranscript || transcript}
                     </div>
                   )}
@@ -951,10 +1191,7 @@ export default function App() {
                         placeholder="e.g. 2 kg sugar, Ramesh ke 200 udhaar, stock dikhao"
                         className={`flex-1 px-4 py-2.5 text-sm border rounded-xl focus:outline-none focus:border-amber-500 ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}
                       />
-                      <button
-                        type="submit"
-                        className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-all"
-                      >
+                      <button type="submit" className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-all">
                         Parse
                       </button>
                     </form>
@@ -962,10 +1199,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right Column: Editable Confirmation Card + Live AI Insights */}
+              {/* Right Column */}
               <div className="md:col-span-5 space-y-6">
                 {confirmationPending && (
-                  <div className={`p-6 border-2 border-amber-400/60 rounded-3xl shadow-xl space-y-5 ${cardBg}`}>
+                  <div aria-live="polite" className={`p-6 border-2 border-amber-400/60 rounded-3xl shadow-xl space-y-5 ${cardBg}`}>
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                         {confirmationPending.intent === 'udhaar_add'
@@ -1013,26 +1250,21 @@ export default function App() {
                           <div className="flex items-center gap-2 shrink-0">
                             {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
                               <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => adjustPendingItemQty(i, -1)}
-                                  className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}
-                                >
-                                  <Minus className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => adjustPendingItemQty(i, 1)}
-                                  className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}
-                                >
-                                  <Plus className="w-3 h-3" />
-                                </button>
+                                <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}><Minus className="w-3 h-3" /></button>
+                                <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}><Plus className="w-3 h-3" /></button>
                               </div>
                             )}
                             <span className="font-semibold tabular-nums">₹{it.price}</span>
                           </div>
                         </div>
                       ))}
+
+                      {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
+                        <div className="mt-2 p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-500 text-xs space-y-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider">Not Available in Inventory</p>
+                          <p className="font-medium">{confirmationPending.unavailableItems.join(', ')}</p>
+                        </div>
+                      )}
                     </div>
 
                     <div className="pt-4 border-t border-slate-500/10 flex items-center justify-between">
@@ -1045,10 +1277,7 @@ export default function App() {
                         >
                           {uiLabels.haanBtn}
                         </button>
-                        <button
-                          onClick={() => setConfirmationPending(null)}
-                          className="px-4 py-2 border border-slate-500/20 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-500/10 transition-all"
-                        >
+                        <button onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-slate-500/20 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-500/10 transition-all">
                           {uiLabels.nahiBtn}
                         </button>
                       </div>
@@ -1064,7 +1293,7 @@ export default function App() {
                   <div className="space-y-3">
                     {dynamicSuggestions.map(s => (
                       <div key={s.id} className={`p-4 border rounded-2xl relative overflow-hidden group flex items-center justify-between gap-3 ${cardBg}`}>
-                        <div className={`absolute left-0 top-0 w-1 h-full ${s.type === 'restock' ? 'bg-red-500' : 'bg-amber-400'}`} />
+                        <div className={`absolute left-0 top-0 w-1 h-full ${s.type === 'restock' ? 'bg-red-500' : s.type === 'expiry' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
                         <div className="pl-2 min-w-0">
                           <h4 className="text-xs font-semibold mb-1 flex items-center gap-2">
                             {s.type === 'restock' ? <Package className="w-3.5 h-3.5 text-red-500 shrink-0" /> : <TrendingUp className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
@@ -1073,10 +1302,7 @@ export default function App() {
                           <p className="text-[11px] text-slate-400 leading-relaxed">{s.desc}</p>
                         </div>
                         {s.product && (
-                          <button
-                            onClick={() => handleRestockProduct(s.product, 20)}
-                            className="px-3 py-1.5 rounded-xl text-[10px] font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0 transition-all"
-                          >
+                          <button onClick={() => handleRestockProduct(s.product, 20)} className="px-3 py-1.5 rounded-xl text-[10px] font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0 transition-all">
                             + Restock 20
                           </button>
                         )}
@@ -1098,15 +1324,23 @@ export default function App() {
               setCart={setCart}
               inventorySearch={inventorySearch}
               setInventorySearch={setInventorySearch}
+              searchInputRef={searchInputRef}
               orderCustomer={orderCustomer}
               setOrderCustomer={setOrderCustomer}
               paymentMode={paymentMode}
               setPaymentMode={setPaymentMode}
+              discountInput={discountInput}
+              setDiscountInput={setDiscountInput}
+              discountMode={discountMode}
+              setDiscountMode={setDiscountMode}
+              gstRate={gstRate}
+              setGstRate={setGstRate}
               placingOrder={placingOrder}
               addToCart={addToCart}
               updateCartQty={updateCartQty}
               removeFromCart={removeFromCart}
               onPlaceOrder={handlePlaceCartOrder}
+              onNotify={notifySuccess}
             />
           )}
 
@@ -1132,6 +1366,7 @@ export default function App() {
               uiLabels={uiLabels}
               bills={bills}
               orders={orders}
+              dayEndSummary={dayEndSummary}
               onPreviewBill={(b) => setPreviewBill(b)}
               onDownloadBillPdf={(b) => {
                 exportBillPdf(b, currentUser);
@@ -1142,6 +1377,7 @@ export default function App() {
                 notifySuccess(`Downloaded ${bills.length} bills PDF.`);
               }}
               onShareBillWhatsApp={(b) => shareBillOnWhatsApp(b, currentUser)}
+              onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
               onCompleteOrder={handleCompletePendingOrder}
               onCancelOrder={handleCancelPendingOrder}
               onGoToBilling={() => setActiveTab('billing')}
@@ -1158,6 +1394,7 @@ export default function App() {
               udhaarForm={udhaarForm}
               setUdhaarForm={setUdhaarForm}
               onRecordUdhaar={recordUdhaarTransaction}
+              onUpdateCustomerPhone={handleUpdateCustomerPhone}
               onPreviewBill={(b) => setPreviewBill(b)}
               onDownloadBillPdf={(b) => {
                 exportBillPdf(b, currentUser);
@@ -1166,10 +1403,41 @@ export default function App() {
               onRemindWhatsApp={(c) => shareUdhaarReminderOnWhatsApp(c, currentUser)}
             />
           )}
+
+          {activeTab === 'profile' && (
+            <ProfileTab
+              isDarkMode={isDarkMode}
+              setIsDarkMode={setIsDarkMode}
+              isMuted={isMuted}
+              setIsMuted={setIsMuted}
+              currentLang={currentLang}
+              onChangeLang={handleLanguageChange}
+              currentUser={currentUser}
+              shopId={shopId}
+              dayEndSummary={dayEndSummary}
+              lowStockItems={lowStockItems}
+              onUpdateProfile={handleUpdateProfile}
+              onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
+              onDownloadDayEndPdf={() => {
+                exportDayEndPdf(dayEndSummary, lowStockItems, currentUser);
+                notifySuccess('Day-End Galla PDF downloaded.');
+              }}
+              onExportBillsCsv={() => { exportBillsCsv(bills); notifySuccess('Bills CSV downloaded.'); }}
+              onExportInventoryCsv={() => { exportInventoryCsv(products); notifySuccess('Inventory CSV downloaded.'); }}
+              onExportLedgerCsv={() => { exportLedgerCsv(customers, ledger); notifySuccess('Udhaar CSV downloaded.'); }}
+              onExportBackupJson={() => {
+                exportFullBackupJson({ shopId, user: currentUser, products, customers, ledger, bills, orders });
+                notifySuccess('Full store JSON backup downloaded.');
+              }}
+              onImportBackupJson={handleImportBackupJson}
+              onOpenCustomerOrderView={() => setCustomerOrderPreview(true)}
+              onLogout={() => setIsLoggedIn(false)}
+            />
+          )}
         </main>
 
         {/* Mobile Bottom Tab Bar */}
-        <nav className={`md:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md backdrop-blur-xl border-t px-5 py-3 flex justify-between items-center z-40 ${navBg}`}>
+        <nav className={`md:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md backdrop-blur-xl border-t px-3 py-2.5 flex justify-between items-center z-40 ${navBg}`}>
           {navTabs.map(tab => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1180,14 +1448,14 @@ export default function App() {
                   if (tab.id === 'stock') setStockInitialFilter('All');
                   setActiveTab(tab.id);
                 }}
-                className={`relative flex flex-col items-center gap-1 p-1 transition-all ${
+                className={`relative flex flex-col items-center gap-0.5 p-1 transition-all ${
                   active ? 'text-amber-500' : 'text-slate-400 hover:text-slate-500'
                 }`}
               >
                 <Icon className="w-5 h-5" />
                 <span className="text-[9px] font-bold">{tab.label}</span>
                 {tab.badge > 0 && (
-                  <span className="absolute -top-0.5 right-0 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center">
+                  <span className="absolute -top-0.5 right-0 min-w-[15px] h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center">
                     {tab.badge}
                   </span>
                 )}
@@ -1195,10 +1463,8 @@ export default function App() {
             );
           })}
         </nav>
-
       </div>
 
-      {/* Thermal Receipt Preview + UPI QR Modal */}
       <ReceiptModal
         bill={previewBill}
         currentUser={currentUser}

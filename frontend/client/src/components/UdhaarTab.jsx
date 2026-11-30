@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FileText, MessageSquare, ChevronDown, ChevronUp, Eye } from 'lucide-react';
+import { FileText, MessageSquare, ChevronDown, ChevronUp, Eye, Phone, Check } from 'lucide-react';
+import { daysSince } from '../data/mockData';
 
 export default function UdhaarTab({
   isDarkMode,
@@ -10,11 +11,14 @@ export default function UdhaarTab({
   udhaarForm,
   setUdhaarForm,
   onRecordUdhaar,
+  onUpdateCustomerPhone,
   onDownloadBillPdf,
   onPreviewBill,
   onRemindWhatsApp
 }) {
   const [expandedCustomerId, setExpandedCustomerId] = useState(null);
+  const [editingPhoneId, setEditingPhoneId] = useState(null);
+  const [phoneInput, setPhoneInput] = useState('');
 
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100';
   const inputCls = isDarkMode
@@ -24,7 +28,6 @@ export default function UdhaarTab({
   return (
     <div className="space-y-8">
       <div className="lg:grid lg:grid-cols-12 lg:gap-6 space-y-6 lg:space-y-0">
-        {/* Left: Total Summary + Accountancy Entry Form */}
         <div className="lg:col-span-5 space-y-5">
           <div className={`p-5 border rounded-2xl flex items-center justify-between ${isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-amber-50/50 border-amber-200/60'}`}>
             <div>
@@ -110,7 +113,6 @@ export default function UdhaarTab({
           </form>
         </div>
 
-        {/* Right: Active Ledger with expandable Per-Customer Khata Timeline */}
         <div className="lg:col-span-7 space-y-4">
           <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
             {uiLabels.activeLedger} (Tap customer for Khata timeline)
@@ -123,6 +125,8 @@ export default function UdhaarTab({
               );
               const totalCredit = custTx.filter(t => t.type === 'credit').reduce((s, t) => s + Number(t.amount || 0), 0);
               const totalPaid = custTx.filter(t => t.type === 'payment').reduce((s, t) => s + Number(t.amount || 0), 0);
+              const latestCredit = custTx.find(t => t.type === 'credit');
+              const overdueDays = c.balance > 0 && latestCredit ? daysSince(latestCredit.created_at) : 0;
 
               return (
                 <div key={c.id} className={`border rounded-2xl overflow-hidden transition-all ${cardBg}`}>
@@ -135,11 +139,18 @@ export default function UdhaarTab({
                         {(c.name || '?')[0].toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold truncate flex items-center gap-1">
-                          {c.name}
-                          {isOpen ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-medium tabular-nums">{c.phone}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-sm font-semibold truncate flex items-center gap-1">
+                            {c.name}
+                            {isOpen ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                          </p>
+                          {overdueDays >= 7 && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500/15 text-red-500 shrink-0">
+                              Overdue {overdueDays}d
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 font-medium tabular-nums">{c.phone || 'No phone'}</p>
                       </div>
                     </div>
 
@@ -176,6 +187,44 @@ export default function UdhaarTab({
 
                   {isOpen && (
                     <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDarkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-100 bg-slate-50/70'}`}>
+                      {/* Inline Phone Editor */}
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        {editingPhoneId === c.id ? (
+                          <div className="flex items-center gap-1.5 w-full">
+                            <input
+                              type="text"
+                              value={phoneInput}
+                              onChange={(e) => setPhoneInput(e.target.value)}
+                              placeholder="10-digit WhatsApp phone"
+                              className={`flex-1 ${inputCls}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateCustomerPhone(c.id, phoneInput.trim());
+                                setEditingPhoneId(null);
+                              }}
+                              className="p-2 rounded-lg bg-emerald-600 text-white"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                              <Phone className="w-3 h-3" /> {c.phone && c.phone !== 'N/A' ? c.phone : 'No phone saved'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingPhoneId(c.id); setPhoneInput(c.phone === 'N/A' ? '' : (c.phone || '')); }}
+                              className="text-[10px] font-bold text-amber-500 hover:underline"
+                            >
+                              Edit Phone
+                            </button>
+                          </>
+                        )}
+                      </div>
+
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <div className={`p-2 rounded-xl border ${cardBg}`}>
                           <p className="text-[9px] uppercase text-slate-400 font-bold">Total Credit</p>
@@ -233,7 +282,6 @@ export default function UdhaarTab({
         </div>
       </div>
 
-      {/* Global Khata Feed & Recent Invoices */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-500/10">
         <div className="space-y-3">
           <h2 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.khataTransactions} ({ledger.length})</h2>

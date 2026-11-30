@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Printer, Download, Share2, QrCode } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Printer, Download, Share2, QrCode, Usb } from 'lucide-react';
 import { parseBillItems } from '../utils/exportBill';
 
 export default function ReceiptModal({
@@ -11,17 +11,58 @@ export default function ReceiptModal({
   onShareWhatsApp
 }) {
   const [qrFailed, setQrFailed] = useState(false);
+
+  useEffect(() => {
+    if (!bill) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [bill, onClose]);
+
   if (!bill) return null;
 
   const items = parseBillItems(bill.items);
   const upiId = currentUser?.upiId || 'rameshkirana@upi';
-  const shopName = currentUser?.shopName || 'Chhotu POS';
+  const shopName = currentUser?.shopName || 'Chhotu';
   const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(shopName)}&am=${encodeURIComponent(bill.total || 0)}&cu=INR`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=132x132&data=${encodeURIComponent(upiLink)}`;
   const dateStr = (bill.date || bill.created_at || new Date().toISOString()).slice(0, 19).replace('T', ' ');
 
+  const handleEscPosPrint = async () => {
+    if ('serial' in navigator) {
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        const writer = port.writable.getWriter();
+        const lines = [
+          `\x1B@\n`,
+          `${shopName}\n`,
+          `Bill #${bill.id} | ${bill.customer_name || 'Cash'}\n`,
+          `--------------------------------\n`,
+          ...items.map(it => `${it.name} x${it.qty}  Rs.${it.price}\n`),
+          `--------------------------------\n`,
+          `TOTAL: Rs.${bill.total}\n\n\n\x1DVA0`
+        ];
+        await writer.write(new TextEncoder().encode(lines.join('')));
+        writer.releaseLock();
+        await port.close();
+        return;
+      } catch {
+        // User cancelled or no serial ESC/POS printer — fall back to browser print
+      }
+    }
+    window.print();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Thermal Receipt Preview"
+    >
       <div className={`w-full max-w-sm rounded-3xl border shadow-2xl overflow-hidden ${isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
         <div className={`px-5 py-3.5 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-100'}`}>
           <span className="text-xs font-bold uppercase tracking-widest text-amber-500">Thermal Receipt Preview</span>
@@ -30,9 +71,10 @@ export default function ReceiptModal({
           </button>
         </div>
 
-        <div id="thermal-receipt-printable" className={`p-6 font-mono text-xs space-y-4 ${isDarkMode ? 'bg-slate-950/60' : 'bg-[#FFFDF8]'}`}>
+        <div id="thermal-receipt-printable" className={`p-6 font-mono text-xs space-y-4 max-h-[70vh] overflow-y-auto ${isDarkMode ? 'bg-slate-950/60' : 'bg-[#FFFDF8]'}`}>
           <div className="text-center space-y-1">
             <p className="text-base font-bold tracking-tight uppercase">{shopName}</p>
+            {currentUser?.address && <p className="text-[10px] text-slate-400">{currentUser.address}</p>}
             <p className="text-[10px] text-slate-400">GSTIN: {currentUser?.gstin || 'N/A'} • Ph: {currentUser?.phone || 'N/A'}</p>
             <p className="text-[10px] text-slate-400">Bill #{bill.id} • {dateStr}</p>
           </div>
@@ -55,7 +97,34 @@ export default function ReceiptModal({
             ))}
           </div>
 
-          <div className="flex justify-between items-center text-sm font-extrabold">
+          <div className="space-y-1 text-[11px]">
+            {bill.subtotal != null && (
+              <div className="flex justify-between text-slate-400">
+                <span>Subtotal</span>
+                <span className="tabular-nums">₹{bill.subtotal}</span>
+              </div>
+            )}
+            {Number(bill.discount) > 0 && (
+              <div className="flex justify-between text-emerald-500">
+                <span>Discount</span>
+                <span className="tabular-nums">-₹{bill.discount}</span>
+              </div>
+            )}
+            {Number(bill.gst_rate) > 0 && (
+              <>
+                <div className="flex justify-between text-slate-400">
+                  <span>CGST ({bill.gst_rate / 2}%)</span>
+                  <span className="tabular-nums">₹{Number((Number(bill.gst_amount || 0) / 2).toFixed(2))}</span>
+                </div>
+                <div className="flex justify-between text-slate-400">
+                  <span>SGST ({bill.gst_rate / 2}%)</span>
+                  <span className="tabular-nums">₹{Number((Number(bill.gst_amount || 0) / 2).toFixed(2))}</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-between items-center text-sm font-extrabold border-t border-dashed border-slate-400/40 pt-2">
             <span>GRAND TOTAL</span>
             <span className="tabular-nums text-base">₹{bill.total}</span>
           </div>
@@ -84,24 +153,32 @@ export default function ReceiptModal({
           <p className="text-center text-[10px] text-slate-400 pt-1">Dhanyavaad! Visit Again 🙏</p>
         </div>
 
-        <div className={`p-4 border-t grid grid-cols-3 gap-2 ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-white'}`}>
+        <div className={`p-4 border-t grid grid-cols-4 gap-1.5 ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-white'}`}>
           <button
             onClick={() => window.print()}
-            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border transition-colors ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}
+            className={`flex items-center justify-center gap-1 py-2.5 rounded-xl text-[11px] font-bold border transition-colors ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}
           >
             <Printer className="w-3.5 h-3.5" />
             Print
           </button>
           <button
+            onClick={handleEscPosPrint}
+            title="Print to USB/Serial Thermal Printer"
+            className={`flex items-center justify-center gap-1 py-2.5 rounded-xl text-[11px] font-bold border transition-colors ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}
+          >
+            <Usb className="w-3.5 h-3.5" />
+            POS
+          </button>
+          <button
             onClick={() => onDownloadPdf(bill)}
-            className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
+            className="flex items-center justify-center gap-1 py-2.5 rounded-xl text-[11px] font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             PDF
           </button>
           <button
             onClick={() => onShareWhatsApp(bill)}
-            className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
+            className="flex items-center justify-center gap-1 py-2.5 rounded-xl text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
           >
             <Share2 className="w-3.5 h-3.5" />
             Share

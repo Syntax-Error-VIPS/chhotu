@@ -1,10 +1,16 @@
 import unittest
 import re
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 
 def _load_voice_helpers():
-    voice_path = Path(__file__).resolve().parents[1] / "app" / "api" / "endpoints" / "voice.py"
+    voice_path = BACKEND_DIR / "app" / "api" / "endpoints" / "voice.py"
     src = voice_path.read_text(encoding="utf-8")
     header = src.split("@router.post")[0]
     for stmt in (
@@ -42,6 +48,16 @@ class VoiceParserTests(unittest.TestCase):
         self.assertEqual(parse("500 gram sugar", self.catalog), [{"name": "Sugar", "qty": 0.5, "unit": "kg", "price": 25.0}])
         self.assertEqual(parse("3 packet kurkure", self.catalog), [{"name": "Kurkure", "qty": 3.0, "unit": "packet", "price": 60.0}])
 
+    def test_fuzzy_and_dynamic_catalog_matching(self):
+        parse = self.ns["_parse_locally"]
+        fuzzy = parse("2 kg chaval", self.catalog)
+        self.assertEqual(fuzzy[0]["name"], "Basmati Rice")
+        self.assertEqual(fuzzy[0]["qty"], 2.0)
+
+        custom_cat = self.catalog + [{"name": "Desi Ghee", "hindi_name": "देसी घी", "price": 600, "unit": "kg", "stock": 5}]
+        dyn = parse("1 kg desi ghee", custom_cat)
+        self.assertEqual(dyn, [{"name": "Desi Ghee", "qty": 1.0, "unit": "kg", "price": 600.0}])
+
     def test_udhaar_add_and_repayment(self):
         parse_udhaar = self.ns["_parse_udhaar"]
         add_res = parse_udhaar("Ramesh ke 200 udhaar likho", self.catalog, self.customers)
@@ -69,6 +85,125 @@ class VoiceParserTests(unittest.TestCase):
         restock = parse_nav("10 kg atta stock mein add karo", self.catalog, self.customers)
         self.assertEqual(restock["intent"], "stock_addition")
         self.assertEqual(restock["items"][0]["qty"], 10.0)
+
+    def test_miscellaneous_and_unavailable_items(self):
+        parse_nav = self.ns["_parse_navigation_or_query"]
+        parse_missing = self.ns["_parse_locally_with_missing"]
+
+        name_q = parse_nav("what is your name", self.catalog, self.customers)
+        self.assertEqual(name_q["intent"], "assistant_reply")
+        self.assertEqual(name_q["items"], [])
+        self.assertEqual(name_q["totalAmount"], 0.0)
+
+        hello = parse_nav("hello", self.catalog, self.customers)
+        self.assertEqual(hello["intent"], "assistant_reply")
+        self.assertEqual(hello["totalAmount"], 0.0)
+
+        # "pasta" must NOT fuzzy-match "paste" (Toothpaste)
+        pasta_items, pasta_missing = parse_missing("2 kg pasta", self.catalog)
+        self.assertEqual(pasta_items, [])
+        self.assertEqual(pasta_missing, ["Pasta"])
+
+        # Mixed available + unavailable items
+        mixed_items, mixed_missing = parse_missing("2 kg sugar aur 1 kg paneer aur 2 packet kurkure", self.catalog)
+        self.assertEqual(len(mixed_items), 2)
+        self.assertEqual(sum(it["price"] for it in mixed_items), 140.0)
+        self.assertEqual(mixed_missing, ["Paneer"])
+
+
+class FastApiRouteIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import types
+        # Provide lightweight stub if optional supabase package isn't installed locally
+        if "supabase" not in sys.modules:
+            stub = types.ModuleType("supabase")
+            stub.Client = object
+            stub.create_client = lambda url, key: (_ for _ in ()).throw(RuntimeError("No live supabase in unit test"))
+            sys.modules["supabase"] = stub
+
+        from fastapi.testclient import TestClient
+        from app.main import app
+        cls.client = TestClient(app)
+
+    def test_health_and_products_endpoints(self):
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json()["status"], "healthy")
+
+        prods = self.client.get("/api/products?shop_id=shop_01")
+        self.assertEqual(prods.status_code, 200)
+        self.assertEqual(len(prods.json()), 20)
+
+    def test_bill_ledger_order_and_validation(self):
+        bill_resp = self.client.post("/api/bills", json={
+            "customer_name": "Ramesh",
+            "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
+            "total": 100
+        })
+        self.assertEqual(bill_resp.status_code, 200)
+        self.assertEqual(bill_resp.json()[0]["total"], 100.0)
+
+        # Invalid negative total should fail Pydantic validation (422)
+        bad_bill = self.client.post("/api/bills", json={"customer_name": "Ramesh", "items": [], "total": -10})
+        self.assertEqual(bad_bill.status_code, 422)
+
+        led_resp = self.client.post("/api/ledger", json={
+            "customer_name": "Ramesh",
+            "amount": 150,
+            "type": "payment",
+            "note": "Cash paid"
+        })
+        self.assertEqual(led_resp.status_code, 200)
+        self.assertEqual(led_resp.json()["status"], "success")
+
+        order_resp = self.client.post("/api/orders", json={
+            "customer_name": "Sunita",
+            "items": [{"name": "Atta", "qty": 2, "unit": "kg", "price": 96}],
+            "total": 96
+        })
+        self.assertEqual(order_resp.status_code, 200)
+        self.assertEqual(order_resp.json()[0]["customer_name"], "Sunita")
+
+    def test_auth_and_voice_endpoint(self):
+        reg = self.client.post("/api/auth/register", json={
+            "name": "Anita",
+            "shopName": "Anita Store",
+            "email": "anita@store.com",
+            "phone": "9000011111",
+            "password": "secret"
+        })
+        self.assertEqual(reg.status_code, 200)
+        self.assertEqual(reg.json()["user"]["shopName"], "Anita Store")
+
+        login = self.client.post("/api/auth/login", json={
+            "identifier": "9000011111",
+            "password": "secret"
+        })
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(login.json()["user"]["name"], "Anita")
+
+        voice = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg sugar"})
+        self.assertEqual(voice.status_code, 200)
+        self.assertEqual(voice.json()["totalAmount"], 100.0)
+
+        misc = self.client.post("/api/ai/parse-voice", json={"rawText": "what is your name"})
+        self.assertEqual(misc.status_code, 200)
+        self.assertEqual(misc.json()["intent"], "assistant_reply")
+        self.assertEqual(misc.json()["totalAmount"], 0.0)
+        self.assertEqual(misc.json()["items"], [])
+
+        mixed = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg sugar aur 1 kg paneer aur 2 pizza"})
+        self.assertEqual(mixed.status_code, 200)
+        self.assertEqual(mixed.json()["intent"], "billing")
+        self.assertEqual(mixed.json()["totalAmount"], 100.0)
+        self.assertEqual(mixed.json()["unavailableItems"], ["Paneer", "Pizza"])
+
+        only_missing = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg paneer"})
+        self.assertEqual(only_missing.status_code, 200)
+        self.assertEqual(only_missing.json()["intent"], "unavailable")
+        self.assertEqual(only_missing.json()["totalAmount"], 0.0)
+        self.assertEqual(only_missing.json()["unavailableItems"], ["Paneer"])
 
 
 if __name__ == "__main__":

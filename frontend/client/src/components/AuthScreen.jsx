@@ -29,7 +29,7 @@ export default function AuthScreen({
           <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 flex items-center justify-center text-2xl shadow-md shadow-amber-500/20">
             🛒
           </div>
-          <h1 className="text-2xl font-extrabold tracking-tight pt-1">Chhotu POS</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight pt-1">Chhotu</h1>
           <p className="text-slate-400 text-xs font-medium">
             {authMode === 'login' ? 'Kirana Voice AI • Sign in to your store' : 'Create your digital Kirana store'}
           </p>

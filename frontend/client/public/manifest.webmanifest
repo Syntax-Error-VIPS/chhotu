@@ -1,7 +1,7 @@
 {
-  "name": "Chhotu POS - Kirana Voice Assistant",
-  "short_name": "Chhotu POS",
-  "description": "Voice-first POS, Inventory, Billing & Udhaar Accountancy for Kirana Stores",
+  "name": "Chhotu - Kirana Voice Assistant",
+  "short_name": "Chhotu",
+  "description": "Voice-first Inventory, Billing & Udhaar Accountancy for Kirana Stores",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FAFAFA",
