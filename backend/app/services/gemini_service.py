@@ -16,7 +16,7 @@ async def call_gemini_async(prompt: str) -> str:
             "speakResponse": "Gemini API key is missing. Please set it in environment variables."
         })
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
     async with httpx.AsyncClient(timeout=15.0) as client:
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
         resp = await client.post(url, json=payload)
