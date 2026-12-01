@@ -1,10 +1,12 @@
 import json
 import re
-from fastapi import APIRouter
-from app.schemas.voice import VoiceParseRequest, ParseResponse
-from app.services.gemini_service import call_gemini_async
+from typing import Optional
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from app.core.config import settings
+from app.core.security import get_optional_user, rate_limit
 from app.db.supabase_client import get_supabase
+from app.schemas.voice import ParseResponse, VoiceParseRequest
+from app.services.gemini_service import call_gemini_async, transcribe_audio_with_gemini
 
 router = APIRouter()
 
@@ -214,7 +216,7 @@ def _extract_unavailable_name(phrase: str) -> str | None:
     return " ".join(words[:3]).title()
 
 
-def _parse_locally_with_missing(raw_text: str, catalog: list):
+def _parse_locally_with_missing(raw_text: str, catalog: list, check_stock: bool = True):
     text = _normalize_text(raw_text)
     phrases = re.split(r"\s+(?:aur|and|और|तथा|एवं)\s+|[,+&]+", text)
     extracted_items = []
@@ -233,7 +235,8 @@ def _parse_locally_with_missing(raw_text: str, catalog: list):
                 unavailable_items.append(missing)
             continue
 
-        if float(matched_product.get("stock") or 0) <= 0:
+        avail_stock = float(matched_product.get("stock") or 0)
+        if check_stock and avail_stock <= 0:
             pname = matched_product.get("name")
             if pname and pname not in unavailable_items:
                 unavailable_items.append(f"{pname} (Out of stock)")
@@ -273,12 +276,21 @@ def _parse_locally_with_missing(raw_text: str, catalog: list):
             nums = re.findall(r"\d+(?:\.\d+)?", phrase)
             if nums:
                 val = float(nums[0])
-                if val >= 10:
+                if prod_unit in ("packet", "piece", "bottle", "unit") and val <= 20:
+                    qty = val
+                    price = round(qty * unit_price, 2)
+                elif val >= 10:
                     price = round(val, 2)
                     qty = round(price / unit_price, 2) if unit_price > 0 else 1.0
                 else:
                     qty = val
                     price = round(qty * unit_price, 2)
+
+        if check_stock and qty > avail_stock:
+            pname = matched_product.get("name")
+            if pname:
+                unavailable_items.append(f"{pname} (Only {avail_stock:g} {prod_unit} left)")
+            continue
 
         extracted_items.append({
             "name": matched_product.get("name"),
@@ -489,7 +501,7 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
     stock_add_words = {"restock", "stock", "स्टॉक"}
     add_verbs = {"add", "daalo", "dalo", "badhao", "jodo", "डालो", "जोड़ो", "बढ़ाओ", "आया", "आए"}
     if (words & stock_add_words and words & add_verbs) or "restock" in words:
-        items, missing = _parse_locally_with_missing(raw_text, catalog)
+        items, missing = _parse_locally_with_missing(raw_text, catalog, check_stock=False)
         if items:
             total_calc = round(sum(it["price"] for it in items), 2)
             return {
@@ -506,45 +518,52 @@ def _parse_navigation_or_query(raw_text: str, catalog: list, known_customers: li
     return None
 
 
-@router.post("/parse-voice", response_model=ParseResponse)
-async def ai_parse_voice(req: VoiceParseRequest):
-    catalog = []
+def _load_shop_voice_context(shop_id: str, client_catalog: Optional[list] = None):
+    from app.api.endpoints.inventory import get_shop_store
+
+    catalog = list(client_catalog) if client_catalog else []
     known_customers = []
     supabase = _get_client()
     if supabase:
+        if not catalog:
+            try:
+                response = supabase.table("products").select("*").eq("shop_id", shop_id).execute()
+                catalog = response.data or []
+            except Exception:
+                catalog = []
         try:
-            response = supabase.table("products").select("*").execute()
-            catalog = response.data or []
-        except Exception:
-            catalog = []
-        try:
-            cust_res = supabase.table("customers").select("*").execute()
+            cust_res = supabase.table("customers").select("*").eq("shop_id", shop_id).execute()
             known_customers = cust_res.data or []
         except Exception:
             known_customers = []
+    else:
+        store = get_shop_store(shop_id)
+        if not catalog:
+            catalog = store["products"]
+        known_customers = store["customers"]
 
     if not catalog:
         catalog = DEFAULT_CATALOG
+    return catalog, known_customers
 
-    # 1. Miscellaneous small-talk, navigation, query, and stock addition
-    nav_or_query = _parse_navigation_or_query(req.raw_text, catalog, known_customers)
+
+async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: list):
+    nav_or_query = _parse_navigation_or_query(raw_text, catalog, known_customers)
     if nav_or_query:
         return nav_or_query
 
-    # 2. Udhaar add/repayment voice intents
-    udhaar_result = _parse_udhaar(req.raw_text, catalog, known_customers)
+    udhaar_result = _parse_udhaar(raw_text, catalog, known_customers)
     if udhaar_result and (udhaar_result["totalAmount"] > 0 or udhaar_result["intent"] == "udhaar_repayment"):
         return udhaar_result
 
-    # 3. Deterministic billing parser: keeps available items, lists missing ones separately
-    local_items, missing_items = _parse_locally_with_missing(req.raw_text, catalog)
+    local_items, missing_items = _parse_locally_with_missing(raw_text, catalog, check_stock=True)
     if local_items:
         total_calc = round(sum(it["price"] for it in local_items), 2)
         speak_msg = f"आपका बिल ₹{total_calc} का है। बना दूँ?"
         if missing_items:
             speak_msg = f"उपलब्ध सामान का बिल ₹{total_calc} का है। {', '.join(missing_items)} स्टॉक में नहीं है।"
         return {
-            "cleanedText": req.raw_text,
+            "cleanedText": raw_text,
             "intent": "billing",
             "confidence": 96.0,
             "customerName": "Cash Customer",
@@ -554,10 +573,9 @@ async def ai_parse_voice(req: VoiceParseRequest):
             "speakResponse": speak_msg,
         }
 
-    # 4. If only unavailable items were spoken, DO NOT fabricate a dummy ₹40 bill
     if missing_items:
         return {
-            "cleanedText": req.raw_text,
+            "cleanedText": raw_text,
             "intent": "unavailable",
             "confidence": 92.0,
             "customerName": "Cash Customer",
@@ -567,20 +585,19 @@ async def ai_parse_voice(req: VoiceParseRequest):
             "speakResponse": f"माफ़ कीजिए, {', '.join(missing_items)} अभी हमारी इन्वेंट्री में उपलब्ध नहीं है।",
         }
 
-    # 5. Optional Gemini fallback for complex queries (never generates dummy bills)
     if settings.GEMINI_API_KEY:
         try:
             catalog_summary = "; ".join(
                 [f"{p.get('name', 'Item')} (Price: ₹{p.get('price', 0)}/{p.get('unit', 'unit')})" for p in catalog]
             )
-            prompt = f"""You are Chhotu, a Kirana Store assistant. Input: "{req.raw_text}". Catalog: {catalog_summary}.
+            prompt = f"""You are Chhotu, a Kirana Store assistant. Input: "{raw_text}". Catalog: {catalog_summary}.
             Rules:
             - Only add items that exist in the catalog into "items". Put requested items NOT in the catalog into "unavailableItems".
             - If the input is a general question or random chat, set intent="assistant_reply", items=[], totalAmount=0, and give a helpful Hindi reply in speakResponse.
             - NEVER invent dummy items or fake amounts like 40.
             Return ONLY valid JSON:
             {{
-              "cleanedText": "{req.raw_text}",
+              "cleanedText": "{raw_text}",
               "intent": "billing",
               "confidence": 95.0,
               "customerName": "Cash Customer",
@@ -598,7 +615,7 @@ async def ai_parse_voice(req: VoiceParseRequest):
             print("Gemini fallback skipped:", e)
 
     return {
-        "cleanedText": req.raw_text,
+        "cleanedText": raw_text,
         "intent": "unknown",
         "confidence": 50.0,
         "customerName": "Cash Customer",
@@ -607,3 +624,52 @@ async def ai_parse_voice(req: VoiceParseRequest):
         "totalAmount": 0.0,
         "speakResponse": "समझ नहीं आया। कृपया आइटम और मात्रा बोलें, जैसे '2 kg sugar' या '20 ki chini'।",
     }
+
+
+@router.post("/parse-voice", response_model=ParseResponse, dependencies=[Depends(rate_limit("voice_parse", 40, 60))])
+async def ai_parse_voice(
+    req: VoiceParseRequest,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    shop_id = (current_user or {}).get("shopId") or req.shop_id or "shop_01"
+    catalog, known_customers = _load_shop_voice_context(shop_id, req.catalog)
+    return await _run_voice_pipeline(req.raw_text, catalog, known_customers)
+
+
+@router.post("/parse-audio", response_model=ParseResponse, dependencies=[Depends(rate_limit("voice_audio", 20, 60))])
+async def ai_parse_audio(
+    file: UploadFile = File(...),
+    language: str = Form("hi-IN"),
+    shop_id: Optional[str] = Form(None),
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    """Cross-browser audio upload fallback (for iOS Safari / Firefox lacking Web SpeechRecognition)."""
+    if not settings.GEMINI_API_KEY:
+        return {
+            "cleanedText": "",
+            "intent": "unknown",
+            "confidence": 0.0,
+            "customerName": "Cash Customer",
+            "items": [],
+            "unavailableItems": [],
+            "totalAmount": 0.0,
+            "speakResponse": "GEMINI_API_KEY not set for recorded audio transcription. Please use text entry or Chrome voice.",
+        }
+
+    audio_bytes = await file.read()
+    transcript = await transcribe_audio_with_gemini(audio_bytes, file.content_type or "audio/webm", language)
+    if not transcript:
+        return {
+            "cleanedText": "",
+            "intent": "unknown",
+            "confidence": 0.0,
+            "customerName": "Cash Customer",
+            "items": [],
+            "unavailableItems": [],
+            "totalAmount": 0.0,
+            "speakResponse": "ऑडियो साफ सुनाई नहीं दिया। कृपया दोबारा बोलें या टाइप करें।",
+        }
+
+    resolved_shop = (current_user or {}).get("shopId") or shop_id or "shop_01"
+    catalog, known_customers = _load_shop_voice_context(resolved_shop)
+    return await _run_voice_pipeline(transcript, catalog, known_customers)

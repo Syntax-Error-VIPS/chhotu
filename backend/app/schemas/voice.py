@@ -1,11 +1,13 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import List, Optional
+from typing import Any, List, Optional
 
 
 class VoiceParseRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     raw_text: str = Field(..., alias="rawText")
     language: Optional[str] = "hi-IN"
+    catalog: Optional[List[dict[str, Any]]] = None
+    shop_id: Optional[str] = Field(default=None, alias="shopId")
 
 
 class ItemModel(BaseModel):

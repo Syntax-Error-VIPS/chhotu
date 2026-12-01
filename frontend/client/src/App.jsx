@@ -1,18 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen,
-  Sparkles, RefreshCw, X, AlertTriangle, Plus, Minus,
-  RotateCcw, TrendingUp, CheckCircle2, Loader2, Moon, Sun,
-  LogOut, FileText, User, Volume2, VolumeX, CloudOff
+  RefreshCw, X, AlertTriangle, Plus, Minus, RotateCcw,
+  TrendingUp, CheckCircle2, Loader2, Moon, Sun,
+  LogOut, FileText, Settings, Volume2, VolumeX, CloudOff, Play
 } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import {
-  DEFAULT_USER, deriveShopId, daysUntil,
+  DEFAULT_USER, deriveShopId, daysUntil, localDateStr,
   getMockProducts, getMockCustomers, getMockLedger, getMockOrders,
   loadStorage, saveStorage
 } from './data/mockData';
 import { parseVoiceLocally } from './utils/voiceParser';
-import { getSyncQueue, enqueueSync, flushSyncQueue } from './utils/offlineSync';
+import { getSyncQueue, enqueueSync, removeSyncByOpId, flushSyncQueue } from './utils/offlineSync';
 import {
   parseBillItems, exportBillPdf, exportAllBillsPdf, exportInventoryPdf,
   exportDayEndPdf, exportBillsCsv, exportInventoryCsv, exportLedgerCsv,
@@ -27,6 +27,7 @@ import UdhaarTab from './components/UdhaarTab';
 import ProfileTab from './components/ProfileTab';
 import CustomerOrderView from './components/CustomerOrderView';
 import ReceiptModal from './components/ReceiptModal';
+import { BrandMark, SalesAnalyticsChart, SkeletonCardGrid } from './components/PosVisuals';
 
 const SAMPLE_VOICE_CHIPS = [
   "2 kg sugar",
@@ -35,6 +36,16 @@ const SAMPLE_VOICE_CHIPS = [
   "Ramesh ne 150 diye",
   "stock dikhao"
 ];
+
+const LANG_BCP47 = {
+  en: 'en-IN',
+  hi: 'hi-IN',
+  mr: 'mr-IN',
+  gu: 'gu-IN',
+  ta: 'ta-IN',
+  Bhojpuri: 'hi-IN',
+  Maithili: 'hi-IN'
+};
 
 async function sha256Hex(text) {
   try {
@@ -53,6 +64,7 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(() => loadStorage('chhotu_pos_muted', false));
   const [registeredUsers, setRegisteredUsers] = useState(() => loadStorage('chhotu_pos_users', [DEFAULT_USER]));
   const [currentUser, setCurrentUser] = useState(() => loadStorage('chhotu_pos_session', null));
+  const [authToken, setAuthToken] = useState(() => loadStorage('chhotu_pos_token', null));
   const [isLoggedIn, setIsLoggedIn] = useState(() => Boolean(loadStorage('chhotu_pos_session', null)));
 
   const [authMode, setAuthMode] = useState('login');
@@ -67,13 +79,19 @@ export default function App() {
   const [currentLang, setCurrentLang] = useState(() => loadStorage('chhotu_pos_lang', 'hi'));
   const uiLabels = TRANSLATIONS[currentLang] || TRANSLATIONS.hi;
 
-  const urlOrderShopId = useMemo(() => new URLSearchParams(window.location.search).get('order'), []);
+  const urlOrderShopId = useMemo(() => {
+    const queryShop = new URLSearchParams(window.location.search).get('order');
+    if (queryShop) return queryShop;
+    const pathMatch = window.location.pathname.match(/^\/shop\/([^/]+)/);
+    return pathMatch ? decodeURIComponent(pathMatch[1]) : null;
+  }, []);
   const [customerOrderPreview, setCustomerOrderPreview] = useState(Boolean(urlOrderShopId));
 
   const shopId = useMemo(() => urlOrderShopId || deriveShopId(currentUser), [urlOrderShopId, currentUser]);
   const storageKey = (name) => `chhotu_pos_${shopId}_${name}`;
 
   // Store Data State
+  const [loadingData, setLoadingData] = useState(false);
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [ledger, setLedger] = useState([]);
@@ -86,11 +104,13 @@ export default function App() {
   const [inventorySearch, setInventorySearch] = useState('');
   const [orderCustomer, setOrderCustomer] = useState('Cash Customer');
   const [paymentMode, setPaymentMode] = useState('cash');
+  const [splitCashAmount, setSplitCashAmount] = useState('');
   const [discountInput, setDiscountInput] = useState('');
   const [discountMode, setDiscountMode] = useState('flat');
   const [gstRate, setGstRate] = useState(0);
+  const [gstMode, setGstMode] = useState('bill');
   const [placingOrder, setPlacingOrder] = useState(false);
-  const [udhaarForm, setUdhaarForm] = useState({ customerName: '', amount: '', type: 'credit', note: '' });
+  const [udhaarForm, setUdhaarForm] = useState({ customerId: null, customerName: '', amount: '', type: 'credit', note: '' });
   const [previewBill, setPreviewBill] = useState(null);
 
   // Voice & Undo State
@@ -99,62 +119,90 @@ export default function App() {
   const [interimTranscript, setInterimTranscript] = useState('');
   const [aiProcessing, setAiProcessing] = useState(false);
   const [confirmationPending, setConfirmationPending] = useState(null);
-  const [lastAction, setLastAction] = useState(null);
   const [manualInputOpen, setManualInputOpen] = useState(false);
   const [manualText, setManualText] = useState('');
+  const [lastAction, setLastAction] = useState(null);
+
   const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
   const searchInputRef = useRef(null);
+  const hydratedShopRef = useRef(null);
+
+  const authHeaders = (extra = {}) => (
+    authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : { ...extra }
+  );
 
   useEffect(() => { saveStorage('chhotu_pos_dark', isDarkMode); }, [isDarkMode]);
   useEffect(() => { saveStorage('chhotu_pos_muted', isMuted); }, [isMuted]);
   useEffect(() => { saveStorage('chhotu_pos_lang', currentLang); }, [currentLang]);
   useEffect(() => { saveStorage('chhotu_pos_users', registeredUsers); }, [registeredUsers]);
-  useEffect(() => { saveStorage('chhotu_pos_session', isLoggedIn ? currentUser : null); }, [isLoggedIn, currentUser]);
+  useEffect(() => { saveStorage('chhotu_pos_token', authToken); }, [authToken]);
+  useEffect(() => {
+    saveStorage('chhotu_pos_session', isLoggedIn ? currentUser : null);
+  }, [isLoggedIn, currentUser]);
 
   useEffect(() => {
     if (!isLoggedIn && !urlOrderShopId) return;
-    const cachedProducts = loadStorage(storageKey('products'), null);
-    const cachedCustomers = loadStorage(storageKey('customers'), null);
-    const cachedLedger = loadStorage(storageKey('ledger'), null);
-    const cachedBills = loadStorage(storageKey('bills'), null);
-    const cachedOrders = loadStorage(storageKey('orders'), null);
+    hydratedShopRef.current = null;
+    const isDemo = shopId === 'shop_01';
 
-    setProducts(Array.isArray(cachedProducts) && cachedProducts.length > 0 ? cachedProducts : getMockProducts());
-    setCustomers(Array.isArray(cachedCustomers) && cachedCustomers.length > 0 ? cachedCustomers : getMockCustomers());
-    setLedger(Array.isArray(cachedLedger) ? cachedLedger : getMockLedger());
-    setBills(Array.isArray(cachedBills) ? cachedBills : []);
-    setOrders(Array.isArray(cachedOrders) ? cachedOrders : getMockOrders());
+    setProducts(loadStorage(storageKey('products'), isDemo ? getMockProducts() : []));
+    setCustomers(loadStorage(storageKey('customers'), isDemo ? getMockCustomers() : []));
+    setLedger(loadStorage(storageKey('ledger'), isDemo ? getMockLedger() : []));
+    setBills(loadStorage(storageKey('bills'), []));
+    setOrders(loadStorage(storageKey('orders'), isDemo ? getMockOrders() : []));
     setPendingSyncCount(getSyncQueue(shopId).length);
-    setCart([]);
-    setLastAction(null);
-    setConfirmationPending(null);
+    hydratedShopRef.current = shopId;
 
-    fetchAllData(!cachedProducts);
-  }, [isLoggedIn, shopId, urlOrderShopId]);
+    if (isLoggedIn) {
+      flushSyncQueue(shopId, authToken)
+        .then(({ remaining }) => {
+          setPendingSyncCount(remaining.length);
+          return fetchAllData(isDemo);
+        })
+        .catch(() => fetchAllData(isDemo));
+    }
+  }, [shopId, isLoggedIn, authToken]);
 
-  useEffect(() => { if (isLoggedIn && products.length > 0) saveStorage(storageKey('products'), products); }, [products, isLoggedIn, shopId]);
-  useEffect(() => { if (isLoggedIn && customers.length > 0) saveStorage(storageKey('customers'), customers); }, [customers, isLoggedIn, shopId]);
-  useEffect(() => { if (isLoggedIn) saveStorage(storageKey('ledger'), ledger); }, [ledger, isLoggedIn, shopId]);
-  useEffect(() => { if (isLoggedIn) saveStorage(storageKey('bills'), bills); }, [bills, isLoggedIn, shopId]);
-  useEffect(() => { if (isLoggedIn) saveStorage(storageKey('orders'), orders); }, [orders, isLoggedIn, shopId]);
-
-  // Auto-flush offline sync queue when browser returns online
   useEffect(() => {
-    const handleOnline = async () => {
-      const { flushed, remaining } = await flushSyncQueue(shopId);
+    if (hydratedShopRef.current !== shopId) return;
+    saveStorage(storageKey('products'), products);
+  }, [products, shopId]);
+  useEffect(() => {
+    if (hydratedShopRef.current !== shopId) return;
+    saveStorage(storageKey('customers'), customers);
+  }, [customers, shopId]);
+  useEffect(() => {
+    if (hydratedShopRef.current !== shopId) return;
+    saveStorage(storageKey('ledger'), ledger);
+  }, [ledger, shopId]);
+  useEffect(() => {
+    if (hydratedShopRef.current !== shopId) return;
+    saveStorage(storageKey('bills'), bills);
+  }, [bills, shopId]);
+  useEffect(() => {
+    if (hydratedShopRef.current !== shopId) return;
+    saveStorage(storageKey('orders'), orders);
+  }, [orders, shopId]);
+
+  useEffect(() => {
+    const onOnline = async () => {
+      const { flushed, remaining } = await flushSyncQueue(shopId, authToken);
       setPendingSyncCount(remaining.length);
-      if (flushed > 0) notifySuccess(`Synced ${flushed} offline action(s) to server.`);
+      if (flushed > 0) {
+        notifySuccess(`Synced ${flushed} offline change(s) to server.`);
+        fetchAllData(shopId === 'shop_01');
+      }
     };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, [shopId]);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [shopId, authToken]);
 
-  // Global keyboard shortcuts (Space = mic, / = search, Enter = confirm pending)
   useEffect(() => {
-    if (!isLoggedIn || customerOrderPreview) return;
     const onKeyDown = (e) => {
-      const tag = document.activeElement?.tagName?.toLowerCase();
-      const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (!isLoggedIn || customerOrderPreview) return;
+      const tag = e.target?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === '/' && !typing) {
         e.preventDefault();
         setActiveTab('billing');
@@ -172,60 +220,75 @@ export default function App() {
   });
 
   const fetchAllData = async (allowMockFallback = true) => {
+    setLoadingData(true);
     try {
-      const qs = `?shop_id=${encodeURIComponent(shopId)}`;
+      const headers = authHeaders();
       const [pRes, cRes, lRes, bRes, oRes] = await Promise.all([
-        fetch(`/api/products${qs}`).then(r => r.json()).catch(() => []),
-        fetch(`/api/customers${qs}`).then(r => r.json()).catch(() => []),
-        fetch(`/api/ledger${qs}`).then(r => r.json()).catch(() => []),
-        fetch(`/api/bills${qs}`).then(r => r.json()).catch(() => []),
-        fetch(`/api/orders${qs}`).then(r => r.json()).catch(() => [])
+        fetch('/api/products', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/customers', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/ledger', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/bills', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/orders', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null)
       ]);
-      if (Array.isArray(pRes) && pRes.length > 0 && allowMockFallback) setProducts(pRes);
-      if (Array.isArray(cRes) && cRes.length > 0) setCustomers(cRes);
-      if (Array.isArray(lRes) && lRes.length > 0) setLedger(lRes);
-      if (Array.isArray(bRes) && bRes.length > 0) {
-        setBills(bRes.map(b => ({ ...b, items: parseBillItems(b.items) })));
-      }
-      if (Array.isArray(oRes) && oRes.length > 0) setOrders(oRes);
+      if (Array.isArray(pRes) && (pRes.length > 0 || !allowMockFallback)) setProducts(pRes);
+      if (Array.isArray(cRes) && (cRes.length > 0 || !allowMockFallback)) setCustomers(cRes);
+      if (Array.isArray(lRes)) setLedger(lRes);
+      if (Array.isArray(bRes)) setBills(bRes.map(b => ({ ...b, items: parseBillItems(b.items) })));
+      if (Array.isArray(oRes)) setOrders(oRes);
     } catch (e) {
       console.error(e);
+    } finally {
+      setLoadingData(false);
     }
   };
 
-  const apiWriteOrQueue = async (url, method, body) => {
+  const apiWriteOrQueue = async (url, method, body, { allowQueue = true } = {}) => {
     try {
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: body ? JSON.stringify(body) : undefined
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      return { data: await res.json(), opId: null };
     } catch {
+      if (!allowQueue) return { data: null, opId: null };
       const nextQueue = enqueueSync(shopId, { url, method, body });
+      const opId = nextQueue[nextQueue.length - 1]?.opId || null;
       setPendingSyncCount(nextQueue.length);
-      return null;
+      return { data: null, opId };
     }
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localDateStr();
   const lowStockItems = useMemo(() => products.filter(p => Number(p.stock) < 10), [products]);
   const lowStockCount = lowStockItems.length;
 
   const dayEndSummary = useMemo(() => {
-    const todaysBills = bills.filter(b => (b.date || b.created_at || todayStr).slice(0, 10) === todayStr);
-    const salesTotal = Number(todaysBills.reduce((s, b) => s + Number(b.total || 0), 0).toFixed(2));
+    const todaysBills = bills.filter(b => {
+      const raw = b.date || b.created_at;
+      const d = raw ? localDateStr(raw) : todayStr;
+      return d === todayStr;
+    });
+    const salesTotal = Number(
+      todaysBills.reduce((s, b) => s + (b.is_return ? -Number(b.total || 0) : Number(b.total || 0)), 0).toFixed(2)
+    );
     let estCost = 0;
     todaysBills.forEach(b => {
+      if (b.is_return) return;
       parseBillItems(b.items).forEach(it => {
         const prod = products.find(p => p.name === it.name);
-        const unitCost = it.cost_price != null ? Number(it.cost_price) : (prod?.cost_price != null ? Number(prod.cost_price) : Number(it.price || 0) * 0.85 / Math.max(1, Number(it.qty || 1)));
+        const unitCost = it.cost_price != null
+          ? Number(it.cost_price)
+          : (prod?.cost_price != null ? Number(prod.cost_price) : Number(it.price || 0) * 0.85 / Math.max(1, Number(it.qty || 1)));
         estCost += unitCost * Number(it.qty || 1);
       });
     });
     const estProfit = Number(Math.max(0, salesTotal - estCost).toFixed(2));
-    const todaysLedger = ledger.filter(l => (l.created_at || todayStr).slice(0, 10) === todayStr);
+    const todaysLedger = ledger.filter(l => {
+      const raw = l.created_at;
+      return (raw ? localDateStr(raw) : todayStr) === todayStr;
+    });
     const creditToday = Number(todaysLedger.filter(l => l.type === 'credit').reduce((s, l) => s + Number(l.amount || 0), 0).toFixed(2));
     const collectedToday = Number(todaysLedger.filter(l => l.type === 'payment').reduce((s, l) => s + Number(l.amount || 0), 0).toFixed(2));
     const totalOutstanding = Number(customers.reduce((s, c) => s + Number(c.balance || 0), 0).toFixed(2));
@@ -258,7 +321,7 @@ export default function App() {
         id: `exp-${ex.id}`,
         type: 'expiry',
         title: `${ex.name} Expiring in ${daysUntil(ex.expiry)}d`,
-        desc: `Clear ${ex.stock} ${ex.unit} (${ex.expiry}) with a quick bundle discount.`
+        desc: `Clear ${ex.stock} ${ex.unit} (${ex.expiry}) with a bundle offer.`
       });
     }
 
@@ -273,7 +336,7 @@ export default function App() {
           id: 'top-seller',
           type: 'trend',
           title: `Top Seller: ${topEntry[0]}`,
-          desc: `${topEntry[1]} units billed so far. Keep display stocked.`
+          desc: `${topEntry[1]} units billed so far.`
         });
       }
     }
@@ -283,7 +346,7 @@ export default function App() {
         id: 'healthy',
         type: 'trend',
         title: 'Inventory Levels Healthy',
-        desc: `All ${products.length} items are well stocked and fresh.`
+        desc: `All ${products.length} SKUs are well stocked.`
       });
     }
     return list;
@@ -299,15 +362,16 @@ export default function App() {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = currentLang === 'en' ? 'en-IN' : 'hi-IN';
+      utterance.lang = LANG_BCP47[currentLang] || 'hi-IN';
       window.speechSynthesis.speak(utterance);
     }
   };
 
-  const saveUndoSnapshot = (label, backendUndo = null) => {
+  const saveUndoSnapshot = (label, backendUndo = null, queuedOpIds = []) => {
     setLastAction({
       label,
       backendUndo,
+      queuedOpIds: Array.isArray(queuedOpIds) ? queuedOpIds.filter(Boolean) : [queuedOpIds].filter(Boolean),
       products: products.map(p => ({ ...p })),
       customers: customers.map(c => ({ ...c })),
       ledger: ledger.map(l => ({ ...l })),
@@ -321,9 +385,17 @@ export default function App() {
     setCustomers(lastAction.customers);
     setLedger(lastAction.ledger);
     setBills(lastAction.bills);
-    if (lastAction.backendUndo?.url) {
-      apiWriteOrQueue(lastAction.backendUndo.url, lastAction.backendUndo.method || 'DELETE', lastAction.backendUndo.body);
+
+    if (lastAction.queuedOpIds?.length > 0) {
+      let nextQ = getSyncQueue(shopId);
+      for (const opId of lastAction.queuedOpIds) {
+        nextQ = removeSyncByOpId(shopId, opId);
+      }
+      setPendingSyncCount(nextQ.length);
+    } else if (lastAction.backendUndo?.url) {
+      await apiWriteOrQueue(lastAction.backendUndo.url, lastAction.backendUndo.method || 'DELETE', lastAction.backendUndo.body);
     }
+
     notifySuccess(`Undid: ${lastAction.label}`);
     speak("आख़िरी बदलाव वापस ले लिया गया है।");
     setLastAction(null);
@@ -352,21 +424,84 @@ export default function App() {
     setConfirmationPending(null);
     setTranscript('');
     setInterimTranscript('');
-    notifySuccess('Demo data reset to clean 20-item state.');
+    notifySuccess('Demo store reset to clean 20-item catalog.');
     speak("डेटा रीसेट हो गया है।");
   };
 
+  const startMediaRecorderFallback = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setManualInputOpen(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks = [];
+      mediaRecorderRef.current = { recorder, stream };
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        setIsListening(false);
+        const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        setAiProcessing(true);
+        try {
+          const fd = new FormData();
+          fd.append('file', audioBlob, 'voice.webm');
+          fd.append('language', LANG_BCP47[currentLang] || 'hi-IN');
+          fd.append('shop_id', shopId);
+          const res = await fetch('/api/ai/parse-audio', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: fd
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          let aiResult = await res.json();
+          if (aiResult.cleanedText) setTranscript(aiResult.cleanedText);
+          if (!handleImmediateVoiceIntent(aiResult)) {
+            if (Array.isArray(aiResult.items) && aiResult.items.length > 0) {
+              aiResult = resolveUdhaarRepaymentAmount(aiResult);
+              setConfirmationPending(aiResult);
+              speak(aiResult.speakResponse);
+            } else {
+              setErrorMsg(aiResult.speakResponse || 'Could not transcribe audio.');
+              setManualInputOpen(true);
+            }
+          }
+        } catch {
+          setErrorMsg('Audio upload unavailable. Use manual text entry below.');
+          setManualInputOpen(true);
+        } finally {
+          setAiProcessing(false);
+        }
+      };
+      recorder.start();
+      setIsListening(true);
+      setTranscript('Recording audio clip... tap mic again to send');
+    } catch {
+      setIsListening(false);
+      setManualInputOpen(true);
+    }
+  };
+
   const startListening = () => {
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
+    if (isListening) {
+      if (recognitionRef.current) recognitionRef.current.stop();
+      if (mediaRecorderRef.current?.recorder?.state === 'recording') {
+        mediaRecorderRef.current.recorder.stop();
+      }
       setIsListening(false);
       return;
     }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { setManualInputOpen(true); return; }
+    if (!SpeechRecognition) {
+      startMediaRecorderFallback();
+      return;
+    }
     const recognition = new SpeechRecognition();
     recognitionRef.current = recognition;
-    recognition.lang = currentLang === 'en' ? 'en-IN' : 'hi-IN';
+    recognition.lang = LANG_BCP47[currentLang] || 'hi-IN';
     recognition.interimResults = true;
     recognition.onstart = () => { setIsListening(true); setTranscript(''); setInterimTranscript(''); };
     recognition.onresult = (event) => {
@@ -460,33 +595,49 @@ export default function App() {
     try {
       const res = await fetch('/api/ai/parse-voice', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText, language: currentLang === 'en' ? 'en-IN' : 'hi-IN', catalog: products })
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          rawText,
+          language: LANG_BCP47[currentLang] || 'hi-IN',
+          catalog: products,
+          shopId
+        })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let aiResult = await res.json();
       if (handleImmediateVoiceIntent(aiResult)) return;
       if (!aiResult || !Array.isArray(aiResult.items) || aiResult.items.length === 0) {
-        throw new Error('Empty items from API');
+        setErrorMsg(aiResult?.speakResponse || "Could not match available items in your command.");
+        return;
       }
       aiResult = resolveUdhaarRepaymentAmount(aiResult);
-      setConfirmationPending({ ...aiResult, rawText });
-      speak(aiResult.speakResponse || "Bana doon?");
-    } catch (e) {
-      console.error('Using local voice parser fallback:', e);
-      const localResult = resolveUdhaarRepaymentAmount(parseVoiceLocally(rawText, products, customers));
-      if (handleImmediateVoiceIntent(localResult)) return;
-      if (localResult.items.length > 0 && (localResult.totalAmount > 0 || localResult.intent === 'billing')) {
-        setConfirmationPending({ ...localResult, rawText });
-        speak(localResult.speakResponse);
+      setConfirmationPending(aiResult);
+      speak(aiResult.speakResponse);
+    } catch {
+      let localFallback = parseVoiceLocally(rawText, products, customers);
+      if (handleImmediateVoiceIntent(localFallback)) return;
+      if (localFallback.items.length > 0) {
+        localFallback = resolveUdhaarRepaymentAmount(localFallback);
+        setConfirmationPending(localFallback);
+        speak(localFallback.speakResponse);
       } else {
-        setErrorMsg("Could not detect command. Try a sample chip below.");
+        setErrorMsg("Could not understand command offline. Try e.g. '2 kg sugar'.");
       }
-    } finally { setAiProcessing(false); }
+    } finally {
+      setAiProcessing(false);
+    }
   };
 
   const applyOrderLocally = (customerName, orderItems, totalAmount, extras = {}) => {
-    const newBill = {
+    if (!extras.skipStockDeduct) {
+      setProducts(prev => prev.map(p => {
+        const bought = orderItems.find(it => it.name === p.name);
+        if (!bought) return p;
+        const sign = extras.is_return ? 1 : -1;
+        return { ...p, stock: Math.max(0, Number((Number(p.stock) + sign * Number(bought.qty || 1)).toFixed(2))) };
+      }));
+    }
+    setBills(prev => [{
       id: extras.id || Date.now(),
       customer_name: customerName || 'Cash Customer',
       items: orderItems,
@@ -494,102 +645,111 @@ export default function App() {
       discount: extras.discount ?? 0,
       gst_rate: extras.gstRate ?? 0,
       gst_amount: extras.gstAmount ?? 0,
+      payment_mode: extras.paymentMode || 'cash',
+      paid_amount: extras.paidAmount ?? (extras.paymentMode === 'udhaar' ? 0 : totalAmount),
+      udhaar_amount: extras.udhaarAmount ?? (extras.paymentMode === 'udhaar' ? totalAmount : 0),
+      is_return: Boolean(extras.is_return),
       total: totalAmount,
       date: new Date().toISOString()
-    };
-    setBills(prev => [newBill, ...prev]);
-    setProducts(prev => prev.map(prod => {
-      const ordered = orderItems.find(it => it.name === prod.name);
-      if (!ordered) return prod;
-      return { ...prod, stock: Math.max(0, Number((prod.stock - ordered.qty).toFixed(2))) };
-    }));
-    return newBill;
+    }, ...prev]);
   };
 
-  const applyUdhaarLocally = (customerName, amount, type, note, orderItems = [], entryId = null) => {
-    const cleanName = (customerName || 'Walk-in Customer').trim();
-    const numericAmt = Number(parseFloat(amount || 0).toFixed(2));
-    if (numericAmt <= 0) return;
+  const applyUdhaarLocally = (customerName, amount, type, note, entryId, customerId = null) => {
+    const cleanName = (customerName || 'Customer').trim();
+    const numericAmt = Number(amount || 0);
+    let resolvedCustId = customerId;
 
     setCustomers(prev => {
-      const idx = prev.findIndex(c => c.name.toLowerCase() === cleanName.toLowerCase());
+      const idx = customerId != null
+        ? prev.findIndex(c => c.id === customerId)
+        : prev.findIndex(c => c.name.toLowerCase() === cleanName.toLowerCase());
       if (idx >= 0) {
-        return prev.map((c, i) => {
-          if (i !== idx) return c;
-          const nextBal = type === 'credit'
-            ? Number((c.balance + numericAmt).toFixed(2))
-            : Math.max(0, Number((c.balance - numericAmt).toFixed(2)));
-          return { ...c, balance: nextBal };
-        });
+        resolvedCustId = prev[idx].id;
+        return prev.map((c, i) => i === idx ? {
+          ...c,
+          balance: Number(Math.max(0, type === 'credit' ? Number(c.balance || 0) + numericAmt : Number(c.balance || 0) - numericAmt).toFixed(2))
+        } : c);
       }
-      if (type === 'credit') {
-        return [{ id: Date.now(), name: cleanName, phone: 'N/A', balance: numericAmt }, ...prev];
-      }
-      return prev;
+      const nextId = customerId || Date.now();
+      resolvedCustId = nextId;
+      return [...prev, { id: nextId, name: cleanName, phone: 'N/A', balance: type === 'credit' ? numericAmt : 0 }];
     });
 
-    setLedger(prev => [
-      {
-        id: entryId || Date.now(),
-        customer_name: cleanName,
-        amount: numericAmt,
-        type,
-        note: note || (type === 'credit' ? 'Udhaar added' : 'Payment received'),
-        created_at: new Date().toISOString()
-      },
-      ...prev
-    ]);
-
-    if (Array.isArray(orderItems) && orderItems.length > 0) {
-      const realItems = orderItems.filter(it => products.some(p => p.name === it.name));
-      if (realItems.length > 0) {
-        applyOrderLocally(cleanName, realItems, numericAmt);
-      }
-    }
-  };
-
-  const recordUdhaarTransaction = async ({ customerName, amount, type, note, orderItems = [] }) => {
-    const numericAmt = Number(parseFloat(amount || 0).toFixed(2));
-    if (!customerName?.trim() || numericAmt <= 0) {
-      setErrorMsg('Enter a valid customer name and amount.');
-      return;
-    }
-    const resp = await apiWriteOrQueue('/api/ledger', 'POST', {
-      shop_id: shopId,
-      customer_name: customerName.trim(),
+    setLedger(prev => [{
+      id: entryId || Date.now(),
+      customer_id: resolvedCustId,
+      customer_name: cleanName,
       amount: numericAmt,
       type,
-      note: note || (type === 'credit' ? 'Udhaar entry' : 'Udhaar payment')
-    });
-    const entryId = resp?.id || Date.now();
-    saveUndoSnapshot(
-      `${type === 'credit' ? 'Add Udhaar' : 'Payment'} ₹${numericAmt}`,
-      resp?.id ? { method: 'DELETE', url: `/api/ledger/${resp.id}` } : null
-    );
-    applyUdhaarLocally(customerName, numericAmt, type, note, orderItems, entryId);
-    if (type === 'credit') {
-      notifySuccess(`₹${numericAmt} udhaar added for ${customerName.trim()}.`);
-      speak(`${customerName.trim()} के खाते में ₹${numericAmt} उधार लिख दिए गए।`);
-    } else {
-      notifySuccess(`₹${numericAmt} payment recorded for ${customerName.trim()}.`);
-      speak(`${customerName.trim()} के ₹${numericAmt} जमा दर्ज हो गए।`);
+      note: note || (type === 'credit' ? 'Udhaar added' : 'Payment received'),
+      created_at: new Date().toISOString()
+    }, ...prev]);
+  };
+
+  const recordUdhaarTransaction = async ({ customerId = null, customerName, amount, type, note, orderItems = [], skipBillCreation = false }) => {
+    const numericAmt = Number(amount);
+    if (!customerName?.trim() || Number.isNaN(numericAmt) || numericAmt <= 0) return;
+    const cleanName = customerName.trim();
+    const realItems = orderItems.filter(it => it.unit !== 'entry' && it.unit !== 'payment');
+    const opIds = [];
+
+    let createdBillId = null;
+    if (type === 'credit' && realItems.length > 0 && !skipBillCreation) {
+      const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
+        shop_id: shopId,
+        customer_name: cleanName,
+        customer_id: customerId,
+        items: realItems,
+        total: numericAmt,
+        payment_mode: 'udhaar',
+        paid_amount: 0,
+        udhaar_amount: numericAmt
+      });
+      if (billRes.opId) opIds.push(billRes.opId);
+      createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+      applyOrderLocally(cleanName, realItems, numericAmt, { id: createdBillId, paymentMode: 'udhaar', paidAmount: 0, udhaarAmount: numericAmt });
     }
+
+    const ledgerRes = await apiWriteOrQueue('/api/ledger', 'POST', {
+      shop_id: shopId,
+      customer_id: customerId,
+      customer_name: cleanName,
+      amount: numericAmt,
+      type,
+      note: note || (type === 'credit' ? 'Udhaar added' : 'Payment received')
+    });
+    if (ledgerRes.opId) opIds.push(ledgerRes.opId);
+
+    const resolvedId = ledgerRes.data?.id;
+    const resolvedCustId = ledgerRes.data?.customer_id || customerId;
+    if (!skipBillCreation) {
+      saveUndoSnapshot(
+        `${type === 'credit' ? 'Udhaar +' : 'Payment'} ₹${numericAmt} (${cleanName})`,
+        resolvedId ? { method: 'DELETE', url: `/api/ledger/${resolvedId}` } : null,
+        opIds
+      );
+    }
+    applyUdhaarLocally(cleanName, numericAmt, type, note, resolvedId, resolvedCustId);
+    notifySuccess(`${type === 'credit' ? 'Added ₹' + numericAmt + ' Udhaar to' : 'Received ₹' + numericAmt + ' from'} ${cleanName}`);
+    speak(`${cleanName} के खाते में ₹${numericAmt} ${type === 'credit' ? 'उधार जोड़ा गया' : 'जमा किया गया'}।`);
   };
 
   const handleUpdateCustomerPhone = async (customerId, phone) => {
     setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, phone } : c));
-    await apiWriteOrQueue(`/api/customers/${customerId}`, 'PUT', { phone });
-    notifySuccess('Customer phone updated.');
+    if (customerId < 1000000000000) {
+      await apiWriteOrQueue(`/api/customers/${customerId}`, 'PUT', { phone });
+    }
+    notifySuccess('Customer WhatsApp number saved.');
   };
 
   const addToCart = (product) => {
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
       if (existing) {
-        if (existing.qty >= product.stock) return prev;
+        if (existing.qty >= Number(product.stock)) return prev;
         return prev.map(item => item.id === product.id ? { ...item, qty: item.qty + 1 } : item);
       }
-      if (product.stock <= 0) return prev;
+      if (Number(product.stock) <= 0) return prev;
       return [...prev, { ...product, qty: 1 }];
     });
   };
@@ -598,8 +758,8 @@ export default function App() {
     setCart(prev => prev
       .map(item => {
         if (item.id !== productId) return item;
-        const nextQty = item.qty + delta;
-        if (nextQty > item.stock) return item;
+        const maxStock = Number(item.stock ?? 999);
+        const nextQty = Math.min(maxStock, Math.max(0, item.qty + delta));
         return { ...item, qty: nextQty };
       })
       .filter(item => item.qty > 0));
@@ -611,92 +771,175 @@ export default function App() {
     if (cart.length === 0 || placingOrder) return;
     setPlacingOrder(true);
     setErrorMsg(null);
+
     const orderItems = cart.map(item => ({
       name: item.name,
       qty: item.qty,
       unit: item.unit,
       price: Number((item.price * item.qty).toFixed(2)),
-      cost_price: item.cost_price ?? Number((item.price * 0.85).toFixed(2))
+      cost_price: item.cost_price ?? Number((item.price * 0.85).toFixed(2)),
+      gst_rate: Number(item.gst_rate || 0),
+      hsn_code: item.hsn_code || ''
     }));
+
     const totalAmount = totals?.total ?? Number(orderItems.reduce((sum, it) => sum + it.price, 0).toFixed(2));
-    const customerName = paymentMode === 'udhaar' && orderCustomer === 'Cash Customer'
+    const mode = totals?.paymentMode || paymentMode;
+    const paidAmount = totals?.paidAmount ?? (mode === 'udhaar' ? 0 : totalAmount);
+    const udhaarAmount = totals?.udhaarAmount ?? (mode === 'udhaar' ? totalAmount : 0);
+
+    const selectedCustObj = customers.find(c => c.name === orderCustomer);
+    const customerName = (mode === 'udhaar' || mode === 'split') && orderCustomer === 'Cash Customer'
       ? (customers[0]?.name || 'Ramesh')
       : (orderCustomer || 'Cash Customer');
 
-    const resp = await apiWriteOrQueue('/api/bills', 'POST', {
+    const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
       shop_id: shopId,
       customer_name: customerName,
+      customer_id: selectedCustObj?.id || null,
       items: orderItems,
       subtotal: totals?.subtotal ?? totalAmount,
       discount: totals?.discount ?? 0,
       gst_rate: totals?.gstRate ?? 0,
       gst_amount: totals?.gstAmount ?? 0,
+      payment_mode: mode,
+      paid_amount: paidAmount,
+      udhaar_amount: udhaarAmount,
       total: totalAmount
     });
-    const createdBillId = Array.isArray(resp) ? resp[0]?.id : resp?.id;
+    const createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
 
     saveUndoSnapshot(
-      `Order ₹${totalAmount} (${orderItems.length} items)`,
-      createdBillId ? { method: 'DELETE', url: `/api/bills/${createdBillId}` } : null
+      `Bill ₹${totalAmount} (${orderItems.length} items)`,
+      createdBillId ? { method: 'DELETE', url: `/api/bills/${createdBillId}` } : null,
+      [billRes.opId]
     );
 
-    if (paymentMode === 'udhaar') {
+    applyOrderLocally(customerName, orderItems, totalAmount, {
+      ...totals,
+      id: createdBillId,
+      paymentMode: mode,
+      paidAmount,
+      udhaarAmount
+    });
+
+    if (mode === 'udhaar' || (mode === 'split' && udhaarAmount > 0)) {
       await recordUdhaarTransaction({
+        customerId: selectedCustObj?.id || null,
         customerName,
-        amount: totalAmount,
+        amount: mode === 'udhaar' ? totalAmount : udhaarAmount,
         type: 'credit',
-        note: `Cart order (${orderItems.length} items)`,
-        orderItems
+        note: mode === 'split' ? `Split Bill #${createdBillId || 'POS'} (Paid ₹${paidAmount})` : `Bill #${createdBillId || 'POS'} (${orderItems.length} items)`,
+        orderItems,
+        skipBillCreation: true
       });
     } else {
-      applyOrderLocally(customerName, orderItems, totalAmount, { ...totals, id: createdBillId });
-      notifySuccess(`Order placed (${orderItems.length} items) • ₹${totalAmount}`);
+      notifySuccess(`Bill generated (${orderItems.length} items) • ₹${totalAmount}`);
       speak(`${orderItems.length} आइटम का ₹${totalAmount} का बिल बन गया है।`);
     }
 
     setCart([]);
     setDiscountInput('');
+    setSplitCashAmount('');
     setGstRate(0);
     setOrderCustomer('Cash Customer');
     setPaymentMode('cash');
     setPlacingOrder(false);
   };
 
+  const handleReturnBill = async (origBill) => {
+    const items = parseBillItems(origBill.items);
+    if (items.length === 0) return;
+    const res = await apiWriteOrQueue('/api/bills', 'POST', {
+      shop_id: shopId,
+      customer_name: origBill.customer_name || 'Cash Customer',
+      items,
+      total: Number(origBill.total || 0),
+      payment_mode: origBill.payment_mode || 'cash',
+      is_return: true
+    });
+    const createdId = Array.isArray(res.data) ? res.data[0]?.id : res.data?.id;
+    applyOrderLocally(origBill.customer_name, items, Number(origBill.total || 0), {
+      id: createdId,
+      is_return: true,
+      paymentMode: origBill.payment_mode || 'cash'
+    });
+    notifySuccess(`Recorded Credit Note / Return for Bill #${origBill.id}`);
+  };
+
   const handleRestockProduct = async (product, qtyToAdd) => {
-    saveUndoSnapshot(`Restock ${product.name} +${qtyToAdd}`);
-    const nextStock = Number((Number(product.stock) + Number(qtyToAdd)).toFixed(2));
+    const prevStock = Number(product.stock);
+    const nextStock = Number((prevStock + Number(qtyToAdd)).toFixed(2));
     setProducts(prev => prev.map(p => p.id === product.id ? { ...p, stock: nextStock } : p));
-    await apiWriteOrQueue(`/api/products/${product.id}`, 'PUT', { stock: nextStock });
+    const res = await apiWriteOrQueue(`/api/products/${product.id}`, 'PUT', { stock: nextStock });
+    saveUndoSnapshot(
+      `Restock ${product.name} +${qtyToAdd}`,
+      { method: 'PUT', url: `/api/products/${product.id}`, body: { stock: prevStock } },
+      [res.opId]
+    );
     notifySuccess(`Restocked ${product.name} (+${qtyToAdd} ${product.unit})`);
   };
 
   const handleUpdateProduct = async (productId, updates) => {
-    saveUndoSnapshot('Update Product');
+    const prevProd = products.find(p => p.id === productId);
     setProducts(prev => prev.map(p => p.id === productId ? { ...p, ...updates } : p));
-    await apiWriteOrQueue(`/api/products/${productId}`, 'PUT', updates);
+    const res = await apiWriteOrQueue(`/api/products/${productId}`, 'PUT', updates);
+    saveUndoSnapshot(
+      'Update Product',
+      prevProd ? { method: 'PUT', url: `/api/products/${productId}`, body: { price: prevProd.price, cost_price: prevProd.cost_price, stock: prevProd.stock } } : null,
+      [res.opId]
+    );
     notifySuccess('Product updated.');
   };
 
   const handleAddProduct = async (newProd) => {
-    const item = { ...newProd, id: Date.now() };
-    saveUndoSnapshot(`Add ${newProd.name}`);
+    const res = await apiWriteOrQueue('/api/products', 'POST', { ...newProd, shop_id: shopId });
+    const created = Array.isArray(res.data) ? res.data[0] : res.data;
+    const item = created || { ...newProd, id: Date.now() };
+    saveUndoSnapshot(`Add ${newProd.name}`, null, [res.opId]);
     setProducts(prev => [item, ...prev]);
-    await apiWriteOrQueue('/api/products', 'POST', { ...newProd, shop_id: shopId });
     notifySuccess(`Added ${newProd.name} to inventory.`);
+  };
+
+  const handleBulkImportProducts = async (items) => {
+    const res = await apiWriteOrQueue('/api/products/bulk', 'POST', { items });
+    const importedList = res.data?.products || items.map((it, idx) => ({ ...it, id: Date.now() + idx }));
+    setProducts(prev => [...importedList, ...prev]);
+    notifySuccess(`Imported ${importedList.length} product(s) into catalog.`);
+  };
+
+  const handleRecordPurchase = async (purchasePayload) => {
+    const res = await apiWriteOrQueue('/api/purchases', 'POST', purchasePayload);
+    setProducts(prev => prev.map(p => {
+      const hit = purchasePayload.items.find(it => it.name.toLowerCase() === p.name.toLowerCase());
+      if (!hit) return p;
+      return {
+        ...p,
+        stock: Number((Number(p.stock) + Number(hit.qty)).toFixed(2)),
+        cost_price: Number(hit.cost_price || p.cost_price)
+      };
+    }));
+    saveUndoSnapshot(`Purchase from ${purchasePayload.supplier_name}`, null, [res.opId]);
+    notifySuccess(`Stock-In recorded from ${purchasePayload.supplier_name}.`);
   };
 
   const handleCompletePendingOrder = async (order) => {
     const items = parseBillItems(order.items);
-    saveUndoSnapshot(`Complete Order #${order.id}`);
-    setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'Completed' } : o));
-    applyOrderLocally(order.customer_name, items, Number(order.total || 0));
-    await apiWriteOrQueue(`/api/orders/${order.id}`, 'PUT', { status: 'Completed' });
-    await apiWriteOrQueue('/api/bills', 'POST', {
+    const updRes = await apiWriteOrQueue(`/api/orders/${order.id}`, 'PUT', { status: 'Completed' });
+    const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
       shop_id: shopId,
       customer_name: order.customer_name,
       items,
-      total: order.total
+      total: Number(order.total || 0),
+      payment_mode: 'cash'
     });
+    const createdId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+    saveUndoSnapshot(
+      `Complete Order #${order.id}`,
+      createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null,
+      [updRes.opId, billRes.opId]
+    );
+    setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'Completed' } : o));
+    applyOrderLocally(order.customer_name, items, Number(order.total || 0), { id: createdId });
     notifySuccess(`Order #${order.id} delivered & billed (₹${order.total}).`);
   };
 
@@ -708,7 +951,7 @@ export default function App() {
 
   const handleCustomerSelfOrder = async (orderPayload) => {
     const resp = await apiWriteOrQueue('/api/orders', 'POST', orderPayload);
-    const created = Array.isArray(resp) ? resp[0] : resp;
+    const created = Array.isArray(resp.data) ? resp.data[0] : resp.data;
     setOrders(prev => [
       {
         id: created?.id || Date.now(),
@@ -721,7 +964,7 @@ export default function App() {
       },
       ...prev
     ]);
-    notifySuccess(`New order received from ${orderPayload.customer_name}!`);
+    notifySuccess(`New storefront order received from ${orderPayload.customer_name}!`);
   };
 
   const adjustPendingItemQty = (index, delta) => {
@@ -746,14 +989,19 @@ export default function App() {
     const finalTotal = Number(total || totalAmount || 0);
     try {
       if (intent === 'billing') {
-        const resp = await apiWriteOrQueue('/api/bills', 'POST', {
+        const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
           shop_id: shopId,
           customer_name: customerName,
           items,
-          total: finalTotal
+          total: finalTotal,
+          payment_mode: 'cash'
         });
-        const createdId = Array.isArray(resp) ? resp[0]?.id : resp?.id;
-        saveUndoSnapshot(`Bill ₹${finalTotal}`, createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null);
+        const createdId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+        saveUndoSnapshot(
+          `Bill ₹${finalTotal}`,
+          createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null,
+          [billRes.opId]
+        );
         applyOrderLocally(customerName, items || [], finalTotal, { id: createdId });
         notifySuccess(`Bill of ₹${finalTotal} generated.`);
         speak(`₹${finalTotal} का बिल बन गया है।`);
@@ -773,12 +1021,21 @@ export default function App() {
           note: rawText || 'Voice Payment'
         });
       } else if (intent === 'stock_addition') {
-        saveUndoSnapshot(`Voice Restock (${(items || []).length} items)`);
-        setProducts(prev => prev.map(p => {
+        const opIds = [];
+        const updatedProducts = [];
+        for (const p of products) {
           const added = (items || []).find(it => it.name === p.name);
-          if (!added) return p;
-          return { ...p, stock: Number((Number(p.stock) + Number(added.qty)).toFixed(2)) };
-        }));
+          if (!added) {
+            updatedProducts.push(p);
+          } else {
+            const nextStock = Number((Number(p.stock) + Number(added.qty)).toFixed(2));
+            updatedProducts.push({ ...p, stock: nextStock });
+            const r = await apiWriteOrQueue(`/api/products/${p.id}`, 'PUT', { stock: nextStock });
+            if (r.opId) opIds.push(r.opId);
+          }
+        }
+        saveUndoSnapshot(`Voice Restock (${(items || []).length} items)`, null, opIds);
+        setProducts(updatedProducts);
         notifySuccess(`Added ${(items || []).length} item(s) to stock.`);
         speak("स्टॉक अपडेट हो गया है।");
       }
@@ -827,6 +1084,7 @@ export default function App() {
         const user = { ...data.user, passwordHash: pwHash };
         setRegisteredUsers(prev => [...prev, user]);
         setCurrentUser(user);
+        setAuthToken(data.token || null);
         setIsLoggedIn(true);
         notifySuccess(`Welcome, ${user.name}!`);
         return;
@@ -853,6 +1111,7 @@ export default function App() {
     };
     setRegisteredUsers(prev => [...prev, newUser]);
     setCurrentUser(newUser);
+    setAuthToken(null);
     setIsLoggedIn(true);
     notifySuccess(`Welcome, ${newUser.name}!`);
   };
@@ -869,7 +1128,13 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setCurrentUser(data.user);
+        setAuthToken(data.token || null);
         setIsLoggedIn(true);
+        return;
+      }
+      if (res.status === 401 || res.status === 429) {
+        const err = await res.json().catch(() => ({}));
+        setAuthError(err.detail || 'Invalid credentials.');
         return;
       }
     } catch {
@@ -891,6 +1156,72 @@ export default function App() {
     } else {
       setAuthError('Invalid credentials.');
     }
+  };
+
+  const handleDemoLogin = async () => {
+    setAuthError('');
+    try {
+      const res = await fetch('/api/auth/demo', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setCurrentUser(data.user);
+        setAuthToken(data.token || null);
+        setIsLoggedIn(true);
+        notifySuccess(`Signed into ${data.user.shopName}`);
+        return;
+      }
+    } catch {
+      // Offline fallback below
+    }
+    const { password: _omit, ...safeDemo } = DEFAULT_USER;
+    setCurrentUser(safeDemo);
+    setAuthToken(null);
+    setIsLoggedIn(true);
+    notifySuccess(`Opened offline demo (${safeDemo.shopName})`);
+  };
+
+  const handleRequestOtp = async (identifier) => {
+    try {
+      const res = await fetch('/api/auth/request-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAuthError(data.detail || 'Unable to generate OTP');
+        return null;
+      }
+      return data;
+    } catch {
+      setAuthError('Server unavailable for OTP reset while offline.');
+      return null;
+    }
+  };
+
+  const handleResetPassword = async (payload) => {
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAuthError(data.detail || 'Invalid OTP or password');
+        return false;
+      }
+      notifySuccess('Password reset successfully. Sign in with your new password.');
+      return true;
+    } catch {
+      setAuthError('Server unavailable while resetting password.');
+      return false;
+    }
+  };
+
+  const handleSignOut = () => {
+    setIsLoggedIn(false);
+    setAuthToken(null);
   };
 
   if (customerOrderPreview) {
@@ -921,530 +1252,63 @@ export default function App() {
         setSignupInput={setSignupInput}
         onLogin={handleLogin}
         onSignup={handleSignup}
-        onDemoLogin={() => {
-          const { password: _omit, ...safeDemo } = DEFAULT_USER;
-          setCurrentUser(safeDemo);
-          setIsLoggedIn(true);
-          notifySuccess(`Welcome to ${safeDemo.shopName}!`);
-        }}
+        onDemoLogin={handleDemoLogin}
+        onRequestOtp={handleRequestOtp}
+        onResetPassword={handleResetPassword}
       />
     );
   }
 
-  const navTabs = [
+  const sidebarNav = [
+    { id: 'home', icon: Home, label: uiLabels.homeTab },
+    { id: 'billing', icon: ShoppingCart, label: uiLabels.billingTab, badge: cart.reduce((s, it) => s + it.qty, 0) },
+    { id: 'orders', icon: FileText, label: uiLabels.ordersTab, badge: bills.length },
+    { id: 'stock', icon: Package, label: uiLabels.stockTab, badge: lowStockCount > 0 ? lowStockCount : 0 },
+    { id: 'udhaar', icon: BookOpen, label: uiLabels.udhaarTab },
+    { id: 'profile', icon: Settings, label: uiLabels.profileTab }
+  ];
+
+  const mobileBottomNav = [
     { id: 'home', icon: Home, label: uiLabels.homeTab },
     { id: 'billing', icon: ShoppingCart, label: uiLabels.billingTab, badge: cart.reduce((s, it) => s + it.qty, 0) },
     { id: 'stock', icon: Package, label: uiLabels.stockTab, badge: lowStockCount > 0 ? lowStockCount : 0 },
-    { id: 'orders', icon: FileText, label: uiLabels.ordersTab, badge: bills.length },
-    { id: 'udhaar', icon: BookOpen, label: uiLabels.udhaarTab },
-    { id: 'profile', icon: User, label: uiLabels.profileTab }
+    { id: 'udhaar', icon: BookOpen, label: uiLabels.udhaarTab }
   ];
 
-  const shellCanvas = isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F8FAFC] text-[#0F172A]';
-  const shellMain = isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200/70 shadow-sm';
-  const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100 shadow-[0_2px_10px_rgba(0,0,0,0.02)]';
-  const navBg = isDarkMode ? 'bg-slate-950/95 border-slate-800' : 'bg-white/95 border-slate-200';
+  const shellCanvas = isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900';
+  const sidebarCls = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
 
   return (
-    <div className={`min-h-screen ${shellCanvas} flex flex-col items-center transition-colors duration-300 md:py-6 md:px-4`}>
-      {/* Floating Toasts */}
-      <div className="fixed top-20 right-4 left-4 md:left-auto md:w-80 z-50 pointer-events-none flex flex-col gap-2 items-center md:items-end" aria-live="polite">
+    <div className={`min-h-screen ${shellCanvas} md:flex transition-colors duration-200`}>
+      {/* Floating Notifications */}
+      <div className="fixed top-4 right-4 left-4 md:left-auto md:w-80 z-50 pointer-events-none flex flex-col gap-2" aria-live="polite">
         {errorMsg && (
-          <div className="pointer-events-auto w-full bg-red-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="pointer-events-auto w-full bg-red-600 text-white px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between gap-2">
             <div className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /><span>{errorMsg}</span></div>
-            <X className="w-4 h-4 cursor-pointer shrink-0 opacity-80 hover:opacity-100" onClick={() => setErrorMsg(null)} />
+            <X className="w-4 h-4 cursor-pointer shrink-0" onClick={() => setErrorMsg(null)} />
           </div>
         )}
         {successMsg && (
-          <div className="pointer-events-auto w-full bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="pointer-events-auto w-full bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between gap-2">
             <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 shrink-0" /><span>{successMsg}</span></div>
-            <X className="w-4 h-4 cursor-pointer shrink-0 opacity-80 hover:opacity-100" onClick={() => setSuccessMsg(null)} />
+            <X className="w-4 h-4 cursor-pointer shrink-0" onClick={() => setSuccessMsg(null)} />
           </div>
         )}
       </div>
 
-      <div className={`w-full max-w-md md:max-w-5xl min-h-screen md:min-h-[88vh] md:rounded-3xl border-x md:border flex flex-col relative pb-24 md:pb-6 overflow-hidden ${shellMain}`}>
-        {/* Header */}
-        <header className={`px-5 md:px-7 py-4 border-b flex flex-col gap-3 sticky top-0 backdrop-blur-md z-30 ${isDarkMode ? 'bg-slate-950/90 border-slate-800' : 'bg-white/90 border-slate-100'}`}>
-          <div className="flex items-center justify-between gap-3">
-            <button onClick={() => setActiveTab('profile')} className="flex items-center gap-3 min-w-0 text-left group">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 flex items-center justify-center text-lg shadow-sm shrink-0 group-hover:scale-105 transition-transform">
-                🛒
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-bold text-sm leading-none truncate group-hover:text-amber-500 transition-colors">{currentUser?.shopName}</h2>
-                <p className="text-[11px] text-slate-400 mt-1 truncate">{currentUser?.name} • {shopId}</p>
-              </div>
-            </button>
-
-            <nav className="hidden md:flex items-center gap-1">
-              {navTabs.map(tab => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => {
-                      if (tab.id === 'stock') setStockInitialFilter('All');
-                      setActiveTab(tab.id);
-                    }}
-                    className={`relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold transition-all ${
-                      active
-                        ? 'bg-amber-500 text-slate-950 shadow-sm'
-                        : (isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100')
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{tab.label}</span>
-                    {tab.badge > 0 && (
-                      <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
-                        active ? 'bg-slate-950 text-white' : (isDarkMode ? 'bg-slate-800 text-amber-400' : 'bg-slate-200 text-slate-800')
-                      }`}>
-                        {tab.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button onClick={() => setIsMuted(!isMuted)} className="p-2 rounded-full hover:bg-slate-500/10 text-slate-400 transition-colors" aria-label="Toggle voice mute">
-                {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-              <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-2 rounded-full hover:bg-slate-500/10 text-slate-400 transition-colors" aria-label="Toggle theme">
-                {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <select
-                value={currentLang}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-                className={`text-[10px] font-bold px-2 py-1.5 rounded-lg border appearance-none cursor-pointer focus:outline-none ${isDarkMode ? 'border-slate-800 bg-slate-900 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-700'}`}
-              >
-                <option value="hi">🇮🇳 HI</option>
-                <option value="en">🇬🇧 EN</option>
-                <option value="Bhojpuri">🌾 BH</option>
-                <option value="Maithili">🏞️ MA</option>
-              </select>
-              <button onClick={() => setIsLoggedIn(false)} className="p-2 rounded-full hover:bg-red-500/10 text-red-400 transition-colors" aria-label="Logout">
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Desktop Persistent Sidebar */}
+      <aside className={`hidden md:flex md:w-64 md:flex-col md:sticky md:top-0 md:h-screen border-r shrink-0 ${sidebarCls}`}>
+        <div className={`px-5 py-4 border-b flex items-center gap-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <BrandMark />
+          <div className="min-w-0">
+            <h1 className="text-sm font-extrabold truncate">{currentUser?.shopName || 'Chhotu POS'}</h1>
+            <p className="text-xs text-slate-500 truncate">{currentUser?.name} • {shopId}</p>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            <button onClick={handleRunDemo} className="text-[9px] font-bold uppercase tracking-widest bg-amber-500/15 text-amber-600 border border-amber-500/30 px-3 py-1 rounded-full whitespace-nowrap hover:bg-amber-500 hover:text-slate-950 transition-all">
-              ▶ {uiLabels.runDemo}
-            </button>
-            <button onClick={handleResetDemo} className={`text-[9px] font-bold uppercase tracking-widest text-slate-400 border px-3 py-1 rounded-full whitespace-nowrap transition-all ${isDarkMode ? 'border-slate-800 hover:text-white' : 'border-slate-200 hover:text-black'}`}>
-              ↺ Reset
-            </button>
-            <div className={`px-3 py-1 rounded-full border text-[9px] font-bold text-slate-400 whitespace-nowrap uppercase tracking-widest ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
-              GST: {currentUser?.gstin || 'N/A'}
-            </div>
-            {pendingSyncCount > 0 && (
-              <button
-                onClick={async () => {
-                  const { flushed, remaining } = await flushSyncQueue(shopId);
-                  setPendingSyncCount(remaining.length);
-                  if (flushed > 0) notifySuccess(`Synced ${flushed} item(s).`);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap"
-              >
-                <CloudOff className="w-3 h-3" />
-                Pending Sync ({pendingSyncCount})
-              </button>
-            )}
-            {lastAction && (
-              <button
-                onClick={handleUndo}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-500 text-[9px] font-bold uppercase tracking-wider whitespace-nowrap"
-              >
-                <RotateCcw className="w-3 h-3" />
-                {uiLabels.undoBtn}
-              </button>
-            )}
-            <button onClick={() => fetchAllData(false)} className="ml-auto p-1 text-slate-400 hover:text-amber-500 transition-colors" aria-label="Refresh">
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 p-5 md:p-7 overflow-y-auto">
-          {activeTab === 'home' && (
-            <div className="md:grid md:grid-cols-12 md:gap-8 space-y-8 md:space-y-0">
-              <div className="md:col-span-7 space-y-8">
-                <div className="grid grid-cols-3 gap-3">
-                  <button
-                    onClick={() => setActiveTab('orders')}
-                    className={`p-4 border rounded-2xl text-left transition-all hover:border-amber-400 ${cardBg}`}
-                  >
-                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.todaySales}</span>
-                    <p className="text-lg md:text-xl font-extrabold mt-1 tabular-nums">₹{dayEndSummary.salesTotal}</p>
-                    <p className="text-[10px] text-emerald-500 font-semibold mt-0.5 tabular-nums">Profit ₹{dayEndSummary.estProfit}</p>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('udhaar')}
-                    className={`p-4 border rounded-2xl text-left transition-all hover:border-red-400 ${cardBg}`}
-                  >
-                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.totalUdhaar}</span>
-                    <p className="text-lg md:text-xl font-extrabold mt-1 text-red-500 tabular-nums">₹{dayEndSummary.totalOutstanding}</p>
-                    <p className="text-[10px] text-slate-400 font-medium mt-0.5">{customers.filter(c => c.balance > 0).length} active</p>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setStockInitialFilter('Low Stock');
-                      setActiveTab('stock');
-                    }}
-                    className={`p-4 border rounded-2xl text-left transition-all hover:border-amber-400 ${cardBg}`}
-                  >
-                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{uiLabels.lowStock}</span>
-                    <p className={`text-lg md:text-xl font-extrabold mt-1 tabular-nums ${lowStockCount > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                      {lowStockCount} <span className="text-[10px] font-semibold">items</span>
-                    </p>
-                    <p className="text-[10px] text-slate-400 font-medium mt-0.5">Tap to restock</p>
-                  </button>
-                </div>
-
-                {/* Mic Hero */}
-                <div className={`py-8 px-5 border rounded-3xl flex flex-col items-center space-y-5 ${cardBg}`}>
-                  <button
-                    onClick={startListening}
-                    className={`w-24 h-24 rounded-full flex items-center justify-center transition-all duration-300 relative ${
-                      isListening
-                        ? 'bg-red-500 text-white scale-105 shadow-xl shadow-red-500/30'
-                        : 'bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 hover:scale-105'
-                    }`}
-                    aria-label="Toggle voice listening"
-                  >
-                    {isListening ? (
-                      <>
-                        <MicOff className="w-8 h-8" />
-                        <div className="absolute inset-0 rounded-full border-4 border-red-400 animate-ping opacity-30" />
-                      </>
-                    ) : <Mic className="w-8 h-8" />}
-                  </button>
-
-                  {isListening && (
-                    <div className="flex items-center gap-3 px-4 py-1.5 rounded-full bg-red-500/10 border border-red-500/30">
-                      <div className="flex items-center gap-1 h-4">
-                        {[0, 0.15, 0.3, 0.15, 0].map((delay, idx) => (
-                          <span key={idx} className="w-1 h-4 bg-red-500 rounded-full voice-bar" style={{ animationDelay: `${delay}s` }} />
-                        ))}
-                      </div>
-                      <span className="text-[11px] font-bold text-red-500">Listening… Tap to stop</span>
-                    </div>
-                  )}
-
-                  <div className="text-center space-y-1.5">
-                    <h3 className="font-bold text-base">{uiLabels.speakTitle}</h3>
-                    <p className="text-xs text-slate-400 italic">"{uiLabels.speakDesc}"</p>
-                  </div>
-
-                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-                    {SAMPLE_VOICE_CHIPS.map(chip => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => {
-                          setTranscript(chip);
-                          processVoiceInput(chip);
-                        }}
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all ${
-                          isDarkMode
-                            ? 'bg-slate-800 border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-400'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-amber-500 hover:bg-amber-50 hover:text-amber-700'
-                        }`}
-                      >
-                        "{chip}"
-                      </button>
-                    ))}
-                  </div>
-
-                  {(transcript || interimTranscript) && (
-                    <div aria-live="polite" className={`px-5 py-3 rounded-2xl text-sm border max-w-full text-center font-medium ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                      {interimTranscript || transcript}
-                    </div>
-                  )}
-
-                  {aiProcessing && (
-                    <div className="flex items-center gap-2 text-[10px] font-bold text-amber-500 animate-pulse">
-                      <Loader2 className="w-3 h-3 animate-spin" /> ANALYZING VOICE...
-                    </div>
-                  )}
-
-                  <button
-                    onClick={() => setManualInputOpen(!manualInputOpen)}
-                    className="text-[11px] font-semibold text-slate-400 hover:text-amber-500 transition-colors underline underline-offset-4"
-                  >
-                    {manualInputOpen ? 'Hide Manual Entry' : uiLabels.manualBtn}
-                  </button>
-
-                  {manualInputOpen && (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!manualText.trim()) return;
-                        setTranscript(manualText);
-                        processVoiceInput(manualText);
-                        setManualText('');
-                      }}
-                      className="w-full flex gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={manualText}
-                        onChange={(e) => setManualText(e.target.value)}
-                        placeholder="e.g. 2 kg sugar, Ramesh ke 200 udhaar, stock dikhao"
-                        className={`flex-1 px-4 py-2.5 text-sm border rounded-xl focus:outline-none focus:border-amber-500 ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}
-                      />
-                      <button type="submit" className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-all">
-                        Parse
-                      </button>
-                    </form>
-                  )}
-                </div>
-              </div>
-
-              {/* Right Column */}
-              <div className="md:col-span-5 space-y-6">
-                {confirmationPending && (
-                  <div aria-live="polite" className={`p-6 border-2 border-amber-400/60 rounded-3xl shadow-xl space-y-5 ${cardBg}`}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                        {confirmationPending.intent === 'udhaar_add'
-                          ? 'Add Udhaar (Credit)'
-                          : confirmationPending.intent === 'udhaar_repayment'
-                            ? 'Receive Udhaar Payment'
-                            : confirmationPending.intent === 'stock_addition'
-                              ? 'Restock Inventory'
-                              : uiLabels.confirmTitle}
-                      </span>
-                      <span className={`text-[9px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
-                        confirmationPending.intent === 'udhaar_add'
-                          ? 'bg-red-500/10 text-red-500'
-                          : confirmationPending.intent === 'udhaar_repayment'
-                            ? 'bg-emerald-500/10 text-emerald-500'
-                            : confirmationPending.intent === 'stock_addition'
-                              ? 'bg-amber-500/15 text-amber-600'
-                              : 'bg-slate-500/10 text-slate-400'
-                      }`}>
-                        {confirmationPending.intent === 'udhaar_add'
-                          ? 'Udhaar +'
-                          : confirmationPending.intent === 'udhaar_repayment'
-                            ? 'Payment'
-                            : confirmationPending.intent === 'stock_addition'
-                              ? 'Restock'
-                              : 'Billing'}
-                      </span>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="flex justify-between items-center pb-2 border-b border-slate-500/10 gap-2">
-                        <span className="text-xs font-bold text-slate-400 uppercase">Customer</span>
-                        <input
-                          type="text"
-                          value={confirmationPending.customerName || ''}
-                          onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
-                          className={`text-right text-sm font-semibold px-2.5 py-1 rounded-lg border w-44 focus:outline-none ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-black'}`}
-                        />
-                      </div>
-                      {confirmationPending.items?.map((it, i) => (
-                        <div key={i} className="flex items-center justify-between text-sm gap-2">
-                          <span className="text-slate-400 font-medium truncate">
-                            {it.name} <span className="text-[10px] opacity-75">({it.qty} {it.unit || 'unit'})</span>
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
-                              <div className="flex items-center gap-1">
-                                <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}><Minus className="w-3 h-3" /></button>
-                                <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className={`w-6 h-6 rounded flex items-center justify-center text-xs ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'}`}><Plus className="w-3 h-3" /></button>
-                              </div>
-                            )}
-                            <span className="font-semibold tabular-nums">₹{it.price}</span>
-                          </div>
-                        </div>
-                      ))}
-
-                      {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
-                        <div className="mt-2 p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-500 text-xs space-y-1">
-                          <p className="text-[10px] font-bold uppercase tracking-wider">Not Available in Inventory</p>
-                          <p className="font-medium">{confirmationPending.unavailableItems.join(', ')}</p>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-4 border-t border-slate-500/10 flex items-center justify-between">
-                      <span className="font-extrabold text-lg tabular-nums">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleConfirmHaan}
-                          disabled={!confirmationPending.items?.length}
-                          className="px-5 py-2 rounded-xl text-xs font-extrabold bg-amber-500 text-slate-950 hover:bg-amber-400 active:scale-95 disabled:opacity-40 transition-all"
-                        >
-                          {uiLabels.haanBtn}
-                        </button>
-                        <button onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-slate-500/20 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-500/10 transition-all">
-                          {uiLabels.nahiBtn}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-4">
-                  <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    {uiLabels.aiInsights}
-                  </h2>
-                  <div className="space-y-3">
-                    {dynamicSuggestions.map(s => (
-                      <div key={s.id} className={`p-4 border rounded-2xl relative overflow-hidden group flex items-center justify-between gap-3 ${cardBg}`}>
-                        <div className={`absolute left-0 top-0 w-1 h-full ${s.type === 'restock' ? 'bg-red-500' : s.type === 'expiry' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                        <div className="pl-2 min-w-0">
-                          <h4 className="text-xs font-semibold mb-1 flex items-center gap-2">
-                            {s.type === 'restock' ? <Package className="w-3.5 h-3.5 text-red-500 shrink-0" /> : <TrendingUp className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
-                            {s.title}
-                          </h4>
-                          <p className="text-[11px] text-slate-400 leading-relaxed">{s.desc}</p>
-                        </div>
-                        {s.product && (
-                          <button onClick={() => handleRestockProduct(s.product, 20)} className="px-3 py-1.5 rounded-xl text-[10px] font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0 transition-all">
-                            + Restock 20
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'billing' && (
-            <BillingTab
-              isDarkMode={isDarkMode}
-              uiLabels={uiLabels}
-              products={products}
-              customers={customers}
-              cart={cart}
-              setCart={setCart}
-              inventorySearch={inventorySearch}
-              setInventorySearch={setInventorySearch}
-              searchInputRef={searchInputRef}
-              orderCustomer={orderCustomer}
-              setOrderCustomer={setOrderCustomer}
-              paymentMode={paymentMode}
-              setPaymentMode={setPaymentMode}
-              discountInput={discountInput}
-              setDiscountInput={setDiscountInput}
-              discountMode={discountMode}
-              setDiscountMode={setDiscountMode}
-              gstRate={gstRate}
-              setGstRate={setGstRate}
-              placingOrder={placingOrder}
-              addToCart={addToCart}
-              updateCartQty={updateCartQty}
-              removeFromCart={removeFromCart}
-              onPlaceOrder={handlePlaceCartOrder}
-              onNotify={notifySuccess}
-            />
-          )}
-
-          {activeTab === 'stock' && (
-            <StockTab
-              isDarkMode={isDarkMode}
-              uiLabels={uiLabels}
-              products={products}
-              initialFilter={stockInitialFilter}
-              onDownloadInventoryPdf={() => {
-                exportInventoryPdf(products, currentUser);
-                notifySuccess('Inventory PDF downloaded.');
-              }}
-              onRestockProduct={handleRestockProduct}
-              onUpdateProduct={handleUpdateProduct}
-              onAddProduct={handleAddProduct}
-            />
-          )}
-
-          {activeTab === 'orders' && (
-            <OrdersTab
-              isDarkMode={isDarkMode}
-              uiLabels={uiLabels}
-              bills={bills}
-              orders={orders}
-              dayEndSummary={dayEndSummary}
-              onPreviewBill={(b) => setPreviewBill(b)}
-              onDownloadBillPdf={(b) => {
-                exportBillPdf(b, currentUser);
-                notifySuccess(`Downloaded Bill #${b.id}.pdf`);
-              }}
-              onDownloadAllBillsPdf={() => {
-                exportAllBillsPdf(bills, currentUser);
-                notifySuccess(`Downloaded ${bills.length} bills PDF.`);
-              }}
-              onShareBillWhatsApp={(b) => shareBillOnWhatsApp(b, currentUser)}
-              onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
-              onCompleteOrder={handleCompletePendingOrder}
-              onCancelOrder={handleCancelPendingOrder}
-              onGoToBilling={() => setActiveTab('billing')}
-            />
-          )}
-
-          {activeTab === 'udhaar' && (
-            <UdhaarTab
-              isDarkMode={isDarkMode}
-              uiLabels={uiLabels}
-              customers={customers}
-              ledger={ledger}
-              bills={bills}
-              udhaarForm={udhaarForm}
-              setUdhaarForm={setUdhaarForm}
-              onRecordUdhaar={recordUdhaarTransaction}
-              onUpdateCustomerPhone={handleUpdateCustomerPhone}
-              onPreviewBill={(b) => setPreviewBill(b)}
-              onDownloadBillPdf={(b) => {
-                exportBillPdf(b, currentUser);
-                notifySuccess(`Downloaded Bill #${b.id}.pdf`);
-              }}
-              onRemindWhatsApp={(c) => shareUdhaarReminderOnWhatsApp(c, currentUser)}
-            />
-          )}
-
-          {activeTab === 'profile' && (
-            <ProfileTab
-              isDarkMode={isDarkMode}
-              setIsDarkMode={setIsDarkMode}
-              isMuted={isMuted}
-              setIsMuted={setIsMuted}
-              currentLang={currentLang}
-              onChangeLang={handleLanguageChange}
-              currentUser={currentUser}
-              shopId={shopId}
-              dayEndSummary={dayEndSummary}
-              lowStockItems={lowStockItems}
-              onUpdateProfile={handleUpdateProfile}
-              onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
-              onDownloadDayEndPdf={() => {
-                exportDayEndPdf(dayEndSummary, lowStockItems, currentUser);
-                notifySuccess('Day-End Galla PDF downloaded.');
-              }}
-              onExportBillsCsv={() => { exportBillsCsv(bills); notifySuccess('Bills CSV downloaded.'); }}
-              onExportInventoryCsv={() => { exportInventoryCsv(products); notifySuccess('Inventory CSV downloaded.'); }}
-              onExportLedgerCsv={() => { exportLedgerCsv(customers, ledger); notifySuccess('Udhaar CSV downloaded.'); }}
-              onExportBackupJson={() => {
-                exportFullBackupJson({ shopId, user: currentUser, products, customers, ledger, bills, orders });
-                notifySuccess('Full store JSON backup downloaded.');
-              }}
-              onImportBackupJson={handleImportBackupJson}
-              onOpenCustomerOrderView={() => setCustomerOrderPreview(true)}
-              onLogout={() => setIsLoggedIn(false)}
-            />
-          )}
-        </main>
-
-        {/* Mobile Bottom Tab Bar */}
-        <nav className={`md:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md backdrop-blur-xl border-t px-3 py-2.5 flex justify-between items-center z-40 ${navBg}`}>
-          {navTabs.map(tab => {
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {sidebarNav.map(tab => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
@@ -1454,14 +1318,549 @@ export default function App() {
                   if (tab.id === 'stock') setStockInitialFilter('All');
                   setActiveTab(tab.id);
                 }}
-                className={`relative flex flex-col items-center gap-0.5 p-1 transition-all ${
-                  active ? 'text-amber-500' : 'text-slate-400 hover:text-slate-500'
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                  active
+                    ? 'bg-teal-700 text-white shadow-sm'
+                    : (isDarkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100')
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </span>
+                {tab.badge > 0 && (
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                    active ? 'bg-white/20 text-white' : (isDarkMode ? 'bg-slate-800 text-teal-400' : 'bg-slate-200 text-slate-700')
+                  }`}>
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className={`p-4 border-t space-y-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div className="flex items-center justify-between gap-2">
+            <select
+              value={currentLang}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className={`flex-1 text-xs font-semibold px-2.5 py-2 rounded-lg border ${isDarkMode ? 'border-slate-700 bg-slate-950 text-slate-200' : 'border-slate-300 bg-slate-50 text-slate-800'}`}
+            >
+              <option value="hi">Hindi (HI)</option>
+              <option value="en">English (EN)</option>
+              <option value="mr">Marathi (MR)</option>
+              <option value="gu">Gujarati (GU)</option>
+              <option value="ta">Tamil (TA)</option>
+              <option value="Bhojpuri">Bhojpuri (BH)</option>
+              <option value="Maithili">Maithili (MA)</option>
+            </select>
+            <button onClick={() => setIsMuted(!isMuted)} className="p-2 rounded-lg border border-slate-500/20 text-slate-400 hover:text-teal-600" aria-label="Toggle mute">
+              {isMuted ? <VolumeX className="w-4 h-4 text-red-500" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-2 rounded-lg border border-slate-500/20 text-slate-400 hover:text-teal-600" aria-label="Toggle theme">
+              {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+          <button
+            onClick={handleSignOut}
+            className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold text-red-600 hover:bg-red-500/10 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-6">
+        <header className={`sticky top-0 z-30 border-b px-4 md:px-7 py-3 flex items-center justify-between gap-3 backdrop-blur-md ${isDarkMode ? 'bg-slate-950/90 border-slate-800' : 'bg-white/90 border-slate-200'}`}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="md:hidden"><BrandMark size="sm" /></div>
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold truncate">
+                {sidebarNav.find(t => t.id === activeTab)?.label || 'Counter'}
+              </h2>
+              <p className="text-xs text-slate-500 truncate md:hidden">{currentUser?.shopName}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {pendingSyncCount > 0 ? (
+              <button
+                onClick={async () => {
+                  const { flushed, remaining } = await flushSyncQueue(shopId, authToken);
+                  setPendingSyncCount(remaining.length);
+                  if (flushed > 0) notifySuccess(`Synced ${flushed} item(s).`);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold"
+              >
+                <CloudOff className="w-3.5 h-3.5" />
+                Sync ({pendingSyncCount})
+              </button>
+            ) : (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-600 bg-emerald-500/10">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                Synced
+              </span>
+            )}
+
+            {lastAction && (
+              <button
+                onClick={handleUndo}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-600/30 bg-teal-600/10 text-teal-700 dark:text-teal-300 text-xs font-bold"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {uiLabels.undoBtn}
+              </button>
+            )}
+
+            <button
+              onClick={() => setActiveTab('orders')}
+              className={`md:hidden relative p-2 rounded-lg border ${isDarkMode ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-700'}`}
+              aria-label="Orders"
+            >
+              <FileText className="w-4 h-4" />
+              {bills.length > 0 && (
+                <span className="absolute -top-1 -right-1 px-1.5 rounded-full bg-teal-700 text-white text-[10px] font-bold">
+                  {bills.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('profile')}
+              className={`md:hidden p-2 rounded-lg border ${isDarkMode ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-700'}`}
+              aria-label="Settings"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={() => fetchAllData(shopId === 'shop_01')}
+              className={`p-2 rounded-lg border ${isDarkMode ? 'border-slate-800 text-slate-400 hover:text-white' : 'border-slate-200 text-slate-600 hover:text-teal-700'}`}
+              aria-label="Refresh store data"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </header>
+
+        {shopId === 'shop_01' && (
+          <div className={`px-4 md:px-7 py-2 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-300' : 'bg-teal-50/70 border-teal-100 text-teal-900'}`}>
+            <span className="font-medium">Demo Sandbox (`shop_01`) • Preloaded with 20 Kirana SKUs</span>
+            <div className="flex items-center gap-2">
+              <button onClick={handleRunDemo} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800">
+                <Play className="w-3 h-3" /> {uiLabels.runDemo}
+              </button>
+              <button onClick={handleResetDemo} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-teal-300 bg-white hover:bg-teal-50'}`}>
+                Reset
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main className="flex-1 p-4 md:p-7 max-w-6xl w-full mx-auto space-y-6">
+          {loadingData && products.length === 0 ? (
+            <SkeletonCardGrid isDarkMode={isDarkMode} count={4} />
+          ) : (
+            <>
+              {activeTab === 'home' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <button
+                      onClick={() => setActiveTab('orders')}
+                      className={`p-5 border rounded-2xl text-left transition-all hover:border-teal-600 ${cardBg}`}
+                    >
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{uiLabels.todaySales}</span>
+                      <p className="text-2xl font-extrabold mt-1 tabular-nums">₹{dayEndSummary.salesTotal}</p>
+                      <p className="text-xs text-emerald-600 font-semibold mt-1 tabular-nums">Est. Profit ₹{dayEndSummary.estProfit} • {dayEndSummary.billCount} bills</p>
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('udhaar')}
+                      className={`p-5 border rounded-2xl text-left transition-all hover:border-red-500 ${cardBg}`}
+                    >
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{uiLabels.totalUdhaar}</span>
+                      <p className="text-2xl font-extrabold mt-1 text-red-600 tabular-nums">₹{dayEndSummary.totalOutstanding}</p>
+                      <p className="text-xs text-slate-500 font-medium mt-1">{customers.filter(c => c.balance > 0).length} active accounts</p>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setStockInitialFilter('Low Stock');
+                        setActiveTab('stock');
+                      }}
+                      className={`p-5 border rounded-2xl text-left transition-all hover:border-amber-500 ${cardBg}`}
+                    >
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{uiLabels.lowStock}</span>
+                      <p className={`text-2xl font-extrabold mt-1 tabular-nums ${lowStockCount > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                        {lowStockCount} SKUs
+                      </p>
+                      <p className="text-xs text-slate-500 font-medium mt-1">Review &amp; reorder</p>
+                    </button>
+                  </div>
+
+                  <div className="lg:grid lg:grid-cols-12 lg:gap-6 space-y-6 lg:space-y-0">
+                    <div className="lg:col-span-7 space-y-6">
+                      <div className={`py-8 px-6 border rounded-2xl flex flex-col items-center space-y-5 ${cardBg}`}>
+                        <button
+                          onClick={startListening}
+                          className={`w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 relative ${
+                            isListening
+                              ? 'bg-red-600 text-white scale-105 shadow-xl shadow-red-600/25'
+                              : 'bg-teal-700 text-white shadow-lg shadow-teal-700/20 hover:bg-teal-800 hover:scale-105'
+                          }`}
+                          aria-label="Toggle voice listening"
+                        >
+                          {isListening ? (
+                            <>
+                              <MicOff className="w-8 h-8" />
+                              <span className="absolute inset-0 rounded-full border-4 border-red-400 animate-ping opacity-30" />
+                            </>
+                          ) : <Mic className="w-8 h-8" />}
+                        </button>
+
+                        {isListening && (
+                          <div className="flex items-center gap-3 px-4 py-1.5 rounded-full bg-red-500/10 border border-red-500/30">
+                            <div className="flex items-center gap-1 h-4">
+                              {[0, 0.15, 0.3, 0.15, 0].map((delay, idx) => (
+                                <span key={idx} className="w-1 h-4 bg-red-500 rounded-full voice-bar" style={{ animationDelay: `${delay}s` }} />
+                              ))}
+                            </div>
+                            <span className="text-xs font-bold text-red-600">Listening… Tap mic to stop</span>
+                          </div>
+                        )}
+
+                        <div className="text-center space-y-1">
+                          <h3 className="font-bold text-lg">{uiLabels.speakTitle}</h3>
+                          <p className="text-xs text-slate-500">Try: &ldquo;{uiLabels.speakDesc}&rdquo;</p>
+                        </div>
+
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {SAMPLE_VOICE_CHIPS.map(chip => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => {
+                                setTranscript(chip);
+                                processVoiceInput(chip);
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                                isDarkMode
+                                  ? 'bg-slate-950 border-slate-800 text-slate-300 hover:border-teal-500'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-600 hover:bg-teal-50'
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          ))}
+                        </div>
+
+                        {(transcript || interimTranscript) && (
+                          <div aria-live="polite" className={`w-full px-4 py-3 rounded-xl text-sm border text-center font-medium ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'}`}>
+                            {interimTranscript || transcript}
+                          </div>
+                        )}
+
+                        {aiProcessing && (
+                          <div className="flex items-center gap-2 text-xs font-bold text-teal-600">
+                            <Loader2 className="w-4 h-4 animate-spin" /> Processing command...
+                          </div>
+                        )}
+
+                        <button
+                          onClick={() => setManualInputOpen(!manualInputOpen)}
+                          className="text-xs font-semibold text-slate-500 hover:text-teal-600 underline underline-offset-4"
+                        >
+                          {manualInputOpen ? 'Hide Manual Entry' : uiLabels.manualBtn}
+                        </button>
+
+                        {manualInputOpen && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!manualText.trim()) return;
+                              setTranscript(manualText);
+                              processVoiceInput(manualText);
+                              setManualText('');
+                            }}
+                            className="w-full flex gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={manualText}
+                              onChange={(e) => setManualText(e.target.value)}
+                              placeholder="e.g. 2 kg sugar, Ramesh ke 200 udhaar, stock dikhao"
+                              className={`flex-1 px-4 py-2.5 text-sm border rounded-xl focus:outline-none focus:border-teal-600 ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
+                            />
+                            <button type="submit" className="px-5 py-2.5 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800">
+                              Parse
+                            </button>
+                          </form>
+                        )}
+                      </div>
+
+                      <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
+                    </div>
+
+                    <div className="lg:col-span-5 space-y-6">
+                      {confirmationPending && (
+                        <div aria-live="polite" className={`p-5 border-2 border-teal-600 rounded-2xl shadow-lg space-y-4 ${cardBg}`}>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                              {confirmationPending.intent === 'udhaar_add'
+                                ? 'Confirm Udhaar Debit'
+                                : confirmationPending.intent === 'udhaar_repayment'
+                                  ? 'Confirm Udhaar Payment'
+                                  : confirmationPending.intent === 'stock_addition'
+                                    ? 'Confirm Stock Addition'
+                                    : uiLabels.confirmTitle}
+                            </span>
+                            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md uppercase ${
+                              confirmationPending.intent === 'udhaar_add'
+                                ? 'bg-red-500/15 text-red-600'
+                                : confirmationPending.intent === 'udhaar_repayment'
+                                  ? 'bg-emerald-500/15 text-emerald-600'
+                                  : confirmationPending.intent === 'stock_addition'
+                                    ? 'bg-amber-500/15 text-amber-600'
+                                    : 'bg-teal-500/15 text-teal-600'
+                            }`}>
+                              {confirmationPending.intent === 'udhaar_add' ? 'Udhaar' : confirmationPending.intent === 'udhaar_repayment' ? 'Payment' : confirmationPending.intent === 'stock_addition' ? 'Restock' : 'Bill'}
+                            </span>
+                          </div>
+
+                          <div className="space-y-3">
+                            <div className="flex justify-between items-center pb-2 border-b border-slate-500/15 gap-2">
+                              <span className="text-xs font-bold text-slate-500 uppercase">Customer</span>
+                              <input
+                                type="text"
+                                value={confirmationPending.customerName || ''}
+                                onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
+                                className={`text-right text-sm font-semibold px-3 py-1.5 rounded-lg border w-44 focus:outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
+                              />
+                            </div>
+                            {confirmationPending.items?.map((it, i) => (
+                              <div key={i} className="flex items-center justify-between text-sm gap-2">
+                                <span className="font-medium truncate">
+                                  {it.name} <span className="text-xs text-slate-500">({it.qty} {it.unit || 'unit'})</span>
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
+                                    <div className="flex items-center gap-1">
+                                      <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}><Minus className="w-3.5 h-3.5" /></button>
+                                      <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className={`w-7 h-7 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`}><Plus className="w-3.5 h-3.5" /></button>
+                                    </div>
+                                  )}
+                                  <span className="font-bold tabular-nums">₹{it.price}</span>
+                                </div>
+                              </div>
+                            ))}
+
+                            {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
+                              <div className="mt-2 p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-600 text-xs space-y-1">
+                                <p className="font-bold uppercase tracking-wider">Unavailable / Insufficient Stock</p>
+                                <p className="font-medium">{confirmationPending.unavailableItems.join(', ')}</p>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="pt-3 border-t border-slate-500/15 flex items-center justify-between">
+                            <span className="font-extrabold text-lg tabular-nums">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={handleConfirmHaan}
+                                disabled={!confirmationPending.items?.length}
+                                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-40"
+                              >
+                                {uiLabels.haanBtn}
+                              </button>
+                              <button onClick={() => setConfirmationPending(null)} className="px-4 py-2.5 border border-slate-500/25 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-500/10">
+                                {uiLabels.nahiBtn}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-3">
+                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <TrendingUp className="w-4 h-4 text-teal-600" />
+                          {uiLabels.aiInsights}
+                        </h2>
+                        <div className="space-y-3">
+                          {dynamicSuggestions.map(s => (
+                            <div key={s.id} className={`p-4 border rounded-2xl relative overflow-hidden flex items-center justify-between gap-3 ${cardBg}`}>
+                              <div className={`absolute left-0 top-0 w-1 h-full ${s.type === 'restock' ? 'bg-red-500' : s.type === 'expiry' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                              <div className="pl-2 min-w-0">
+                                <h4 className="text-sm font-bold mb-0.5">{s.title}</h4>
+                                <p className="text-xs text-slate-500">{s.desc}</p>
+                              </div>
+                              {s.product && (
+                                <button onClick={() => handleRestockProduct(s.product, 20)} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800 shrink-0">
+                                  + Restock 20
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'billing' && (
+                <BillingTab
+                  isDarkMode={isDarkMode}
+                  uiLabels={uiLabels}
+                  products={products}
+                  customers={customers}
+                  currentUser={currentUser}
+                  cart={cart}
+                  setCart={setCart}
+                  inventorySearch={inventorySearch}
+                  setInventorySearch={setInventorySearch}
+                  searchInputRef={searchInputRef}
+                  orderCustomer={orderCustomer}
+                  setOrderCustomer={setOrderCustomer}
+                  paymentMode={paymentMode}
+                  setPaymentMode={setPaymentMode}
+                  splitCashAmount={splitCashAmount}
+                  setSplitCashAmount={setSplitCashAmount}
+                  discountInput={discountInput}
+                  setDiscountInput={setDiscountInput}
+                  discountMode={discountMode}
+                  setDiscountMode={setDiscountMode}
+                  gstRate={gstRate}
+                  setGstRate={setGstRate}
+                  gstMode={gstMode}
+                  setGstMode={setGstMode}
+                  placingOrder={placingOrder}
+                  addToCart={addToCart}
+                  updateCartQty={updateCartQty}
+                  removeFromCart={removeFromCart}
+                  onPlaceOrder={handlePlaceCartOrder}
+                  onNotify={notifySuccess}
+                />
+              )}
+
+              {activeTab === 'stock' && (
+                <StockTab
+                  isDarkMode={isDarkMode}
+                  uiLabels={uiLabels}
+                  products={products}
+                  initialFilter={stockInitialFilter}
+                  onDownloadInventoryPdf={() => {
+                    exportInventoryPdf(products, currentUser);
+                    notifySuccess('Inventory PDF downloaded.');
+                  }}
+                  onRestockProduct={handleRestockProduct}
+                  onUpdateProduct={handleUpdateProduct}
+                  onAddProduct={handleAddProduct}
+                  onBulkImportProducts={handleBulkImportProducts}
+                  onRecordPurchase={handleRecordPurchase}
+                />
+              )}
+
+              {activeTab === 'orders' && (
+                <OrdersTab
+                  isDarkMode={isDarkMode}
+                  uiLabels={uiLabels}
+                  bills={bills}
+                  orders={orders}
+                  dayEndSummary={dayEndSummary}
+                  onPreviewBill={(b) => setPreviewBill(b)}
+                  onDownloadBillPdf={(b) => {
+                    exportBillPdf(b, currentUser);
+                    notifySuccess(`Downloaded Bill #${b.id}.pdf`);
+                  }}
+                  onDownloadAllBillsPdf={() => {
+                    exportAllBillsPdf(bills, currentUser);
+                    notifySuccess(`Downloaded ${bills.length} bills PDF.`);
+                  }}
+                  onShareBillWhatsApp={(b) => shareBillOnWhatsApp(b, currentUser)}
+                  onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
+                  onReturnBill={handleReturnBill}
+                  onCompleteOrder={handleCompletePendingOrder}
+                  onCancelOrder={handleCancelPendingOrder}
+                  onGoToBilling={() => setActiveTab('billing')}
+                />
+              )}
+
+              {activeTab === 'udhaar' && (
+                <UdhaarTab
+                  isDarkMode={isDarkMode}
+                  uiLabels={uiLabels}
+                  customers={customers}
+                  ledger={ledger}
+                  bills={bills}
+                  udhaarForm={udhaarForm}
+                  setUdhaarForm={setUdhaarForm}
+                  onRecordUdhaar={recordUdhaarTransaction}
+                  onUpdateCustomerPhone={handleUpdateCustomerPhone}
+                  onPreviewBill={(b) => setPreviewBill(b)}
+                  onDownloadBillPdf={(b) => {
+                    exportBillPdf(b, currentUser);
+                    notifySuccess(`Downloaded Bill #${b.id}.pdf`);
+                  }}
+                  onRemindWhatsApp={(c) => shareUdhaarReminderOnWhatsApp(c, currentUser)}
+                />
+              )}
+
+              {activeTab === 'profile' && (
+                <ProfileTab
+                  isDarkMode={isDarkMode}
+                  setIsDarkMode={setIsDarkMode}
+                  isMuted={isMuted}
+                  setIsMuted={setIsMuted}
+                  currentLang={currentLang}
+                  onChangeLang={handleLanguageChange}
+                  currentUser={currentUser}
+                  shopId={shopId}
+                  dayEndSummary={dayEndSummary}
+                  lowStockItems={lowStockItems}
+                  onUpdateProfile={handleUpdateProfile}
+                  onShareDayEndWhatsApp={() => shareDayEndSummaryOnWhatsApp(dayEndSummary, lowStockItems, currentUser)}
+                  onDownloadDayEndPdf={() => {
+                    exportDayEndPdf(dayEndSummary, lowStockItems, currentUser);
+                    notifySuccess('Day-End Galla PDF downloaded.');
+                  }}
+                  onExportBillsCsv={() => { exportBillsCsv(bills); notifySuccess('Bills CSV downloaded.'); }}
+                  onExportInventoryCsv={() => { exportInventoryCsv(products); notifySuccess('Inventory CSV downloaded.'); }}
+                  onExportLedgerCsv={() => { exportLedgerCsv(customers, ledger); notifySuccess('Udhaar CSV downloaded.'); }}
+                  onExportBackupJson={() => {
+                    exportFullBackupJson({ shopId, user: currentUser, products, customers, ledger, bills, orders });
+                    notifySuccess('Full store JSON backup downloaded.');
+                  }}
+                  onImportBackupJson={handleImportBackupJson}
+                  onOpenCustomerOrderView={() => setCustomerOrderPreview(true)}
+                  onResetDemo={handleResetDemo}
+                  onLogout={handleSignOut}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {/* Mobile Bottom Tab Bar (4 clean primary actions) */}
+        <nav className={`md:hidden fixed bottom-0 left-0 right-0 border-t px-4 py-2 flex justify-around items-center z-40 backdrop-blur-lg ${isDarkMode ? 'bg-slate-950/95 border-slate-800' : 'bg-white/95 border-slate-200'}`}>
+          {mobileBottomNav.map(tab => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  if (tab.id === 'stock') setStockInitialFilter('All');
+                  setActiveTab(tab.id);
+                }}
+                className={`relative min-h-[44px] px-3 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-all ${
+                  active ? 'text-teal-600' : 'text-slate-500'
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span className="text-[9px] font-bold">{tab.label}</span>
+                <span className="text-[11px] font-bold">{tab.label}</span>
                 {tab.badge > 0 && (
-                  <span className="absolute -top-0.5 right-0 min-w-[15px] h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center">
+                  <span className="absolute top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-teal-700 text-white text-[10px] font-bold flex items-center justify-center">
                     {tab.badge}
                   </span>
                 )}

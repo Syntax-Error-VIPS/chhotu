@@ -9,6 +9,7 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - SUPABASE_URL=${SUPABASE_URL:-}
       - SUPABASE_KEY=${SUPABASE_KEY:-}
+      - AUTH_SECRET=${AUTH_SECRET:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
 
   frontend:

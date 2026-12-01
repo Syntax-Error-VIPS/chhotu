@@ -10,20 +10,18 @@ if str(BACKEND_DIR) not in sys.path:
 
 
 def _load_voice_helpers():
+    from typing import Optional
     voice_path = BACKEND_DIR / "app" / "api" / "endpoints" / "voice.py"
     src = voice_path.read_text(encoding="utf-8")
-    header = src.split("@router.post")[0]
-    for stmt in (
-        "from fastapi import APIRouter",
-        "from app.schemas.voice import VoiceParseRequest, ParseResponse",
-        "from app.services.gemini_service import call_gemini_async",
-        "from app.core.config import settings",
-        "from app.db.supabase_client import get_supabase",
-        "router = APIRouter()",
-    ):
-        header = header.replace(stmt, "")
-    ns = {"re": re}
-    exec(header, ns)
+    header = src.split("def _load_shop_voice_context")[0]
+    cleaned_lines = []
+    for line in header.splitlines():
+        s = line.strip()
+        if s.startswith(("import ", "from ", "router =")):
+            continue
+        cleaned_lines.append(line)
+    ns = {"re": re, "Optional": Optional}
+    exec("\n".join(cleaned_lines), ns)
     return ns
 
 
@@ -111,6 +109,16 @@ class VoiceParserTests(unittest.TestCase):
         self.assertEqual(mixed_missing, ["Paneer"])
 
 
+        # Bare pack qty ("12 Parle-G") -> 12 packets = Rs. 120
+        packs = self.ns["_parse_locally"]("12 Parle-G", self.catalog)
+        self.assertEqual(packs, [{"name": "Parle-G", "qty": 12.0, "unit": "packet", "price": 120.0}])
+
+        # Insufficient stock (Sugar stock is 25, requesting 30 kg)
+        over_items, over_missing = parse_missing("30 kg sugar", self.catalog)
+        self.assertEqual(over_items, [])
+        self.assertTrue(any("Sugar" in m and "25" in m for m in over_missing))
+
+
 class FastApiRouteIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -124,48 +132,82 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
 
         from fastapi.testclient import TestClient
         from app.main import app
+        from app.core.security import rate_limiter
+        rate_limiter.reset()
         cls.client = TestClient(app)
+
+        demo = cls.client.post("/api/auth/demo")
+        assert demo.status_code == 200
+        cls.demo_headers = {"Authorization": f"Bearer {demo.json()['token']}"}
+
+    def test_unauthenticated_routes_rejected(self):
+        self.assertEqual(self.client.get("/api/products").status_code, 401)
+        self.assertEqual(self.client.post("/api/bills", json={"customer_name": "Ramesh", "items": [], "total": 10}).status_code, 401)
+        self.assertEqual(self.client.put("/api/auth/profile/shop_01", json={"name": "Hack"}).status_code, 401)
 
     def test_health_and_products_endpoints(self):
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.json()["status"], "healthy")
 
-        prods = self.client.get("/api/products?shop_id=shop_01")
+        prods = self.client.get("/api/products", headers=self.demo_headers)
         self.assertEqual(prods.status_code, 200)
         self.assertEqual(len(prods.json()), 20)
 
+        pub = self.client.get("/api/public/shop/shop_01")
+        self.assertEqual(pub.status_code, 200)
+        self.assertEqual(len(pub.json()["products"]), 20)
+
     def test_bill_ledger_order_and_validation(self):
-        bill_resp = self.client.post("/api/bills", json={
-            "customer_name": "Ramesh",
-            "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
-            "total": 100
-        })
+        bill_resp = self.client.post(
+            "/api/bills",
+            headers=self.demo_headers,
+            json={
+                "customer_name": "Ramesh",
+                "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
+                "subtotal": 100,
+                "discount": 5,
+                "gst_rate": 5,
+                "gst_amount": 4.75,
+                "total": 99.75,
+                "payment_mode": "split",
+                "paid_amount": 50,
+                "udhaar_amount": 49.75,
+            },
+        )
         self.assertEqual(bill_resp.status_code, 200)
-        self.assertEqual(bill_resp.json()[0]["total"], 100.0)
+        bill = bill_resp.json()[0]
+        self.assertEqual(bill["total"], 99.75)
+        self.assertEqual(bill["payment_mode"], "split")
+        self.assertEqual(bill["gst_amount"], 4.75)
 
         # Invalid negative total should fail Pydantic validation (422)
-        bad_bill = self.client.post("/api/bills", json={"customer_name": "Ramesh", "items": [], "total": -10})
+        bad_bill = self.client.post("/api/bills", headers=self.demo_headers, json={"customer_name": "Ramesh", "items": [], "total": -10})
         self.assertEqual(bad_bill.status_code, 422)
 
-        led_resp = self.client.post("/api/ledger", json={
-            "customer_name": "Ramesh",
-            "amount": 150,
-            "type": "payment",
-            "note": "Cash paid"
-        })
+        led_resp = self.client.post(
+            "/api/ledger",
+            headers=self.demo_headers,
+            json={
+                "customer_name": "Ramesh",
+                "amount": 150,
+                "type": "payment",
+                "note": "Cash paid",
+            },
+        )
         self.assertEqual(led_resp.status_code, 200)
         self.assertEqual(led_resp.json()["status"], "success")
 
         order_resp = self.client.post("/api/orders", json={
             "customer_name": "Sunita",
+            "shop_id": "shop_01",
             "items": [{"name": "Atta", "qty": 2, "unit": "kg", "price": 96}],
             "total": 96
         })
         self.assertEqual(order_resp.status_code, 200)
         self.assertEqual(order_resp.json()[0]["customer_name"], "Sunita")
 
-    def test_auth_and_voice_endpoint(self):
+    def test_auth_isolation_otp_and_voice_endpoint(self):
         reg = self.client.post("/api/auth/register", json={
             "name": "Anita",
             "shopName": "Anita Store",
@@ -175,31 +217,57 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         })
         self.assertEqual(reg.status_code, 200)
         self.assertEqual(reg.json()["user"]["shopName"], "Anita Store")
+        anita_headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+        # Shop profile cross-tenant write must be blocked
+        forbidden = self.client.put("/api/auth/profile/shop_01", headers=anita_headers, json={"name": "Spoof"})
+        self.assertEqual(forbidden.status_code, 403)
+
+        # Bulk import + purchase into Anita's isolated shop store
+        bulk = self.client.post("/api/products/bulk", headers=anita_headers, json={
+            "items": [{"name": "Organic Honey", "price": 250, "unit": "bottle", "stock": 5}]
+        })
+        self.assertEqual(bulk.status_code, 200)
+        self.assertEqual(bulk.json()["imported"], 1)
+
+        # Demo shop must NOT see Organic Honey added to Anita Store
+        demo_prods = self.client.get("/api/products", headers=self.demo_headers).json()
+        self.assertFalse(any(p["name"] == "Organic Honey" for p in demo_prods))
+
+        # OTP reset flow
+        otp_req = self.client.post("/api/auth/request-otp", json={"identifier": "9000011111"})
+        self.assertEqual(otp_req.status_code, 200)
+        reset_res = self.client.post("/api/auth/reset-password", json={
+            "identifier": "9000011111",
+            "otp": otp_req.json()["demoOtp"],
+            "new_password": "newsecret123",
+        })
+        self.assertEqual(reset_res.status_code, 200)
 
         login = self.client.post("/api/auth/login", json={
             "identifier": "9000011111",
-            "password": "secret"
+            "password": "newsecret123"
         })
         self.assertEqual(login.status_code, 200)
         self.assertEqual(login.json()["user"]["name"], "Anita")
 
-        voice = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg sugar"})
+        voice = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg sugar"})
         self.assertEqual(voice.status_code, 200)
         self.assertEqual(voice.json()["totalAmount"], 100.0)
 
-        misc = self.client.post("/api/ai/parse-voice", json={"rawText": "what is your name"})
+        misc = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "what is your name"})
         self.assertEqual(misc.status_code, 200)
         self.assertEqual(misc.json()["intent"], "assistant_reply")
         self.assertEqual(misc.json()["totalAmount"], 0.0)
         self.assertEqual(misc.json()["items"], [])
 
-        mixed = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg sugar aur 1 kg paneer aur 2 pizza"})
+        mixed = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg sugar aur 1 kg paneer aur 2 pizza"})
         self.assertEqual(mixed.status_code, 200)
         self.assertEqual(mixed.json()["intent"], "billing")
         self.assertEqual(mixed.json()["totalAmount"], 100.0)
         self.assertEqual(mixed.json()["unavailableItems"], ["Paneer", "Pizza"])
 
-        only_missing = self.client.post("/api/ai/parse-voice", json={"rawText": "2 kg paneer"})
+        only_missing = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg paneer"})
         self.assertEqual(only_missing.status_code, 200)
         self.assertEqual(only_missing.json()["intent"], "unavailable")
         self.assertEqual(only_missing.json()["totalAmount"], 0.0)

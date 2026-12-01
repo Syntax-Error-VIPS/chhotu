@@ -207,7 +207,7 @@ function extractUnavailableName(phrase) {
   return words.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
-function parseCatalogItemsWithMissing(normalizedText, products = []) {
+function parseCatalogItemsWithMissing(normalizedText, products = [], checkStock = true) {
   const phrases = normalizedText.split(/\s+(?:aur|and|और|तथा)\s+|[,+&]+/).map(s => s.trim()).filter(Boolean);
   const items = [];
   const unavailableItems = [];
@@ -222,7 +222,8 @@ function parseCatalogItemsWithMissing(normalizedText, products = []) {
       continue;
     }
 
-    if (Number(prod.stock ?? 1) <= 0) {
+    const availStock = Number(prod.stock ?? 0);
+    if (checkStock && availStock <= 0) {
       const label = `${prod.name} (Out of stock)`;
       if (!unavailableItems.includes(label)) unavailableItems.push(label);
       continue;
@@ -255,7 +256,10 @@ function parseCatalogItemsWithMissing(normalizedText, products = []) {
       const nums = phrase.match(/\d+(?:\.\d+)?/g);
       if (nums) {
         const val = parseFloat(nums[0]);
-        if (val >= 10) {
+        if (["packet", "piece", "bottle", "unit"].includes(prodUnit) && val <= 20) {
+          qty = val;
+          price = Number((qty * unitPrice).toFixed(2));
+        } else if (val >= 10) {
           price = Number(val.toFixed(2));
           qty = unitPrice > 0 ? Number((price / unitPrice).toFixed(2)) : 1;
         } else {
@@ -263,6 +267,11 @@ function parseCatalogItemsWithMissing(normalizedText, products = []) {
           price = Number((qty * unitPrice).toFixed(2));
         }
       }
+    }
+    if (checkStock && prod.stock != null && qty > availStock) {
+      const label = `${prod.name} (Only ${availStock} ${prod.unit || "unit"} left)`;
+      if (!unavailableItems.includes(label)) unavailableItems.push(label);
+      continue;
     }
     items.push({ name: prod.name, qty, unit: prod.unit, price });
   }
@@ -354,7 +363,7 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
   const hasStockWord = wordSet.has("restock") || wordSet.has("stock") || wordSet.has("स्टॉक");
   const hasAddVerb = ["add", "daalo", "dalo", "badhao", "jodo", "डालो", "जोड़ो", "बढ़ाओ", "आया", "आए"].some(w => wordSet.has(w));
   if ((hasStockWord && hasAddVerb) || wordSet.has("restock")) {
-    const { items, unavailableItems } = parseCatalogItemsWithMissing(txt, products);
+    const { items, unavailableItems } = parseCatalogItemsWithMissing(txt, products, false);
     if (items.length > 0) {
       const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
       return { cleanedText: rawText, intent: "stock_addition", confidence: 96, customerName: "Stock Restock", items, unavailableItems, totalAmount, speakResponse: `स्टॉक में ${items.length} आइटम जोड़ दूँ?` };
