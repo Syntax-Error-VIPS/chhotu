@@ -18,6 +18,7 @@ from app.core.security import (
     revoke_token,
     verify_access_token,
 )
+from app.db.local_store import load_scope, save_scope
 from app.db.supabase_client import get_supabase
 from app.schemas.inventory import (
     AuthLogin,
@@ -54,7 +55,7 @@ def derive_shop_id(shop_name: str, phone: str) -> str:
     return f"{slug or 'shop'}_{suffix}"
 
 
-_LOCAL_USERS: list[dict] = []
+_LOCAL_USERS: list[dict] = load_scope("users", [])
 _OTP_STORE: dict[str, dict] = {}
 _OTP_TTL_SECONDS = 600
 _OTP_MAX_ATTEMPTS = 5
@@ -257,6 +258,7 @@ async def register(payload: AuthRegister):
             raise HTTPException(status_code=409, detail="Account already exists")
     user_record["id"] = len(_LOCAL_USERS) + 1
     _LOCAL_USERS.append(user_record)
+    save_scope("users", _LOCAL_USERS)
     return _issue_session(user_record)
 
 
@@ -326,6 +328,7 @@ async def logout_all_devices(current_user: dict = Depends(get_current_user)):
     for u in _LOCAL_USERS:
         if u.get("shopId") == shop_id:
             u["token_version"] = next_version
+    save_scope("users", _LOCAL_USERS)
 
     return {"status": "all_devices_signed_out", "tokenVersion": next_version}
 
@@ -397,6 +400,8 @@ async def reset_password(payload: PasswordReset):
         if u["phone"] == payload.identifier.strip() or u["email"].lower() == ident:
             u["password_hash"] = new_hash
             updated = True
+    if updated:
+        save_scope("users", _LOCAL_USERS)
 
     if not updated:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -442,5 +447,6 @@ async def update_profile(
     for u in _LOCAL_USERS:
         if u.get("shopId") == shop_id:
             u.update(updates)
+            save_scope("users", _LOCAL_USERS)
             return {"user": _public_user(u)}
     return {"status": "updated", "shopId": shop_id, **updates}

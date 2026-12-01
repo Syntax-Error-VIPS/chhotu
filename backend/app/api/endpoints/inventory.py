@@ -9,6 +9,7 @@ from app.api.endpoints.operations import record_audit_log
 from app.core.config import settings
 from app.core.logging_config import logger
 from app.core.security import get_current_user, get_redis_client, rate_limit, require_roles
+from app.db.local_store import load_scope, save_scope
 from app.db.supabase_client import get_supabase
 from app.schemas.inventory import (
     BillCreate,
@@ -47,9 +48,13 @@ STARTER_KIRANA_CATALOG = [
     {"name": "Besan", "hindi_name": "बेसन", "price": 85, "cost_price": 71, "unit": "kg", "stock": 18, "category": "Staples", "expiry": "2027-01-28", "barcode": "890100000020", "gst_rate": 0, "hsn_code": "1106", "image_url": ""},
 ]
 
-_SHOP_STORES: dict[str, dict] = {}
+_SHOP_STORES: dict[str, dict] = load_scope("stores", {})
 _IDEMPOTENCY_CACHE: dict[tuple[str, str], dict] = {}
 _SEQ = int(time.time() * 1000)
+
+
+def save_local_stores() -> None:
+    save_scope("stores", _SHOP_STORES)
 
 
 def _next_id() -> int:
@@ -539,6 +544,7 @@ async def update_customer(
     for c in get_shop_store(shop_id)["customers"]:
         if c["id"] == customer_id:
             c.update(updates)
+            save_local_stores()
             return [c]
     raise HTTPException(status_code=404, detail="Customer not found for this shop")
 
@@ -1136,6 +1142,7 @@ async def create_order(data: OrderCreate):
         "shop_id": shop_id,
     }
     get_shop_store(shop_id)["orders"].insert(0, created)
+    save_local_stores()
     return [created]
 
 
@@ -1163,5 +1170,6 @@ async def update_order(
     for o in get_shop_store(shop_id)["orders"]:
         if o["id"] == order_id:
             o["status"] = data.status
+            save_local_stores()
             return [o]
     raise HTTPException(status_code=404, detail="Order not found for this shop")

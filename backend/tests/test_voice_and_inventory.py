@@ -123,6 +123,7 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import types
+        os.environ["LOCAL_DB_PATH"] = ":memory:"
         # Provide lightweight stub if optional supabase package isn't installed locally
         if "supabase" not in sys.modules:
             stub = types.ModuleType("supabase")

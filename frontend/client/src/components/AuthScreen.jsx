@@ -176,9 +176,24 @@ export default function AuthScreen({
             )}
 
             {authError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-600 p-3 rounded-xl text-xs font-medium flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>{authError}</span>
+              <div className="bg-red-500/10 border border-red-500/30 text-red-600 p-3 rounded-xl text-xs font-medium space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>{authError}</span>
+                </div>
+                {authMode === 'login' && /invalid credentials/i.test(authError) && (
+                  <p className="text-[11px] pl-6 text-slate-600 dark:text-slate-300">
+                    New store? Switch to{' '}
+                    <button
+                      type="button"
+                      onClick={() => { setAuthMode('signup'); setAuthError(''); }}
+                      className="font-bold text-teal-600 hover:underline"
+                    >
+                      Register
+                    </button>
+                    {' '}to create your store account.
+                  </p>
+                )}
               </div>
             )}
 

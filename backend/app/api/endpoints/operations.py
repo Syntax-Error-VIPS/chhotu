@@ -5,6 +5,7 @@ from app.api.endpoints.auth import hash_password, verify_password
 from app.core.config import settings
 from app.core.logging_config import logger
 from app.core.security import create_access_token, get_current_user, require_roles
+from app.db.local_store import load_scope, save_scope
 from app.db.supabase_client import get_supabase
 from app.schemas.inventory import (
     CashMovementCreate,
@@ -16,10 +17,10 @@ from app.schemas.inventory import (
 
 router = APIRouter()
 
-_LOCAL_AUDIT: dict[str, list[dict]] = {}
-_LOCAL_STAFF: dict[str, list[dict]] = {}
-_LOCAL_SHIFTS: dict[str, list[dict]] = {}
-_LOCAL_CASH_MOVEMENTS: dict[str, list[dict]] = {}
+_LOCAL_AUDIT: dict[str, list[dict]] = load_scope("audit", {})
+_LOCAL_STAFF: dict[str, list[dict]] = load_scope("staff", {})
+_LOCAL_SHIFTS: dict[str, list[dict]] = load_scope("shifts", {})
+_LOCAL_CASH_MOVEMENTS: dict[str, list[dict]] = load_scope("cash_movements", {})
 _OP_SEQ = int(time.time() * 1000)
 
 
@@ -80,6 +81,12 @@ def record_audit_log(
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
     _LOCAL_AUDIT[shop_id] = _LOCAL_AUDIT[shop_id][:200]
+    save_scope("audit", _LOCAL_AUDIT)
+    try:
+        from app.api.endpoints.inventory import save_local_stores
+        save_local_stores()
+    except Exception:
+        pass
 
 
 @router.get("/audit-logs")
@@ -142,6 +149,7 @@ async def add_staff_member(
 
     created = {"id": _next_op_id(), **row, "created_at": datetime.now(timezone.utc).isoformat()}
     _LOCAL_STAFF.setdefault(shop_id, []).append(created)
+    save_scope("staff", _LOCAL_STAFF)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "staff_added", "staff", str(created["id"]), {"staff_name": row["name"], "role": row["role"]})
     return {"id": created["id"], "name": created["name"], "role": created["role"], "active": True}
 
@@ -292,6 +300,7 @@ async def record_cash_movement(
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     _LOCAL_CASH_MOVEMENTS.setdefault(shop_id, []).insert(0, entry)
+    save_scope("cash_movements", _LOCAL_CASH_MOVEMENTS)
     record_audit_log(shop_id, actor, current_user.get("role", "owner"), f"cash_{payload.movement_type}", "shift", str(entry["id"]), {"amount": amt, "reason": entry["reason"]})
     return entry
 
@@ -353,6 +362,7 @@ async def open_shift(payload: ShiftOpenRequest, current_user: dict = Depends(get
         raise HTTPException(status_code=409, detail="A cash drawer shift is already open")
     created = {"id": _next_op_id(), **row}
     shifts.insert(0, created)
+    save_scope("shifts", _LOCAL_SHIFTS)
     record_audit_log(shop_id, actor, current_user.get("role", "owner"), "shift_opened", "shift", str(created["id"]), {"opening_float": row["opening_float"]})
     return created
 
@@ -406,5 +416,6 @@ async def close_shift(payload: ShiftCloseRequest, current_user: dict = Depends(g
         "notes": payload.notes or shift.get("notes", ""),
         "closed_at": closed_at,
     })
+    save_scope("shifts", _LOCAL_SHIFTS)
     record_audit_log(shop_id, actor, current_user.get("role", "owner"), "shift_closed", "shift", str(shift["id"]), {"expected": expected, "counted": counted, "variance": variance})
     return shift

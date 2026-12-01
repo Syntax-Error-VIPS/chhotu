@@ -1351,10 +1351,12 @@ export default function App() {
         notifySuccess(`Welcome, ${user.name}!`);
         return;
       }
-      if (res.status === 409) {
-        setAuthError('Account already exists with this phone or email.');
-        return;
-      }
+      const err = await res.json().catch(() => ({}));
+      const msg = Array.isArray(err?.detail)
+        ? err.detail.map(d => d.msg).join(', ')
+        : (err?.detail || (res.status === 409 ? 'Account already exists with this phone or email.' : 'Unable to register account.'));
+      setAuthError(msg);
+      return;
     } catch {
       // Offline fallback below
     }
@@ -1397,7 +1399,7 @@ export default function App() {
         setIsLoggedIn(true);
         return;
       }
-      if (res.status === 401 || res.status === 429) {
+      if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         setAuthError(err.detail || 'Invalid credentials.');
         return;
