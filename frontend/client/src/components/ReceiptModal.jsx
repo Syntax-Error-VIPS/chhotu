@@ -18,6 +18,7 @@ export default function ReceiptModal({
 
   const upiId = currentUser?.upiId || 'rameshkirana@upi';
   const shopName = currentUser?.shopName || 'Chhotu Kirana Store';
+  const isRameshShop = currentUser?.shopId === 'shop_01' || currentUser?.phone === '9876543210';
   const dueNow = bill ? (bill.payment_mode === 'split' ? Number(bill.paid_amount || 0) : Number(bill.total || 0)) : 0;
   const invoiceTitle = bill?.invoice_number || `#${bill?.id}`;
   const upiLink = bill
@@ -26,7 +27,9 @@ export default function ReceiptModal({
 
   useEffect(() => {
     let cancelled = false;
-    if (bill && !bill.is_return && dueNow > 0 && upiLink) {
+    if (bill && !bill.is_return && dueNow > 0 && isRameshShop) {
+      setQrSrc('/ramesh-upi-qr.jpg');
+    } else if (bill && !bill.is_return && dueNow > 0 && upiLink) {
       generateQrDataUrl(upiLink, 152)
         .then((url) => {
           if (!cancelled) setQrSrc(url);
@@ -40,7 +43,7 @@ export default function ReceiptModal({
     return () => {
       cancelled = true;
     };
-  }, [bill, dueNow, upiLink]);
+  }, [bill, dueNow, upiLink, isRameshShop]);
 
   useEffect(() => {
     if (!bill) return;
@@ -171,6 +174,9 @@ export default function ReceiptModal({
                 <div>
                   <span className="text-[11px] font-bold uppercase text-slate-500 block">Billed To</span>
                   <p className="text-sm font-bold">{bill.customer_name || 'Cash Customer'}</p>
+                  {bill.customer_phone && bill.customer_phone !== 'N/A' && (
+                    <p className="text-[11px] text-slate-500 font-mono">Ph: {bill.customer_phone}</p>
+                  )}
                   {bill.buyer_gstin && <p className="text-[11px] text-slate-500 font-mono">Buyer GSTIN: {bill.buyer_gstin}</p>}
                 </div>
                 <span className={`px-3 py-1 rounded-lg border-2 text-xs font-extrabold tracking-wider uppercase -rotate-2 ${stampTone}`}>
@@ -317,6 +323,12 @@ export default function ReceiptModal({
                 <span>TOTAL ({stampLabel})</span>
                 <span>₹{bill.total}</span>
               </div>
+              {!bill.is_return && dueNow > 0 && qrSrc && (
+                <div className="pt-2 text-center space-y-1">
+                  <img src={qrSrc} alt="Scan to Pay QR" className="w-24 h-24 mx-auto rounded border border-slate-300 bg-white p-0.5 object-contain" />
+                  <p className="text-[10px] text-slate-500">Scan QR to Pay ₹{dueNow}</p>
+                </div>
+              )}
               <p className="text-center text-xs text-slate-500">Thank you for shopping!</p>
             </div>
           )}

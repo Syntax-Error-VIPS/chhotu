@@ -23,6 +23,7 @@ class ParseResponse(BaseModel):
     intent: str
     confidence: float
     customer_name: str = Field(..., alias="customerName")
+    customer_phone: Optional[str] = Field(default="", alias="customerPhone")
     items: List[ItemModel] = Field(default_factory=list)
     unavailable_items: List[str] = Field(default_factory=list, alias="unavailableItems")
     total_amount: float = Field(..., alias="totalAmount")

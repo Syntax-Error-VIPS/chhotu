@@ -217,6 +217,118 @@ def _extract_unavailable_name(phrase: str) -> str | None:
     return " ".join(words[:3]).title()
 
 
+def _build_protected_words(catalog: list) -> set[str]:
+    protected = (
+        FILLER_TOKENS
+        | NON_PRODUCT_WORDS
+        | UDHAAR_ADD_KEYWORDS
+        | UDHAAR_PAY_KEYWORDS
+        | {w.lower() for k in WORD_NUMBERS for w in k.split()}
+        | {w.lower() for k in ALIASES for w in k.split()}
+        | {"order", "items", "item", "rupaye", "rupees", "cash", "upi", "mr", "mrs", "ms", "shri"}
+    )
+    for p in catalog:
+        for field in ("name", "hindi_name"):
+            for part in re.split(r"[\s/,]+", str(p.get(field) or "").lower()):
+                clean = part.strip()
+                if clean:
+                    protected.add(clean)
+    return protected
+
+
+def _extract_billing_customer(raw_text: str, catalog: list, known_customers: list) -> tuple[str, str, str]:
+    """Extract customer name & 10-digit phone from voice commands, returning cleaned item text."""
+    working = raw_text.translate(DEVANAGARI_DIGITS).strip()
+    customer_phone = ""
+
+    phone_match = re.search(
+        r"(?:(?:phone|mobile|mob|number|no\.?|फोन|नंबर)\s*[:\-]?\s*)?(?<!\d)([6-9]\d{9})(?!\d)",
+        working,
+        re.IGNORECASE,
+    )
+    if phone_match:
+        customer_phone = phone_match.group(1)
+        working = (working[:phone_match.start()] + " " + working[phone_match.end():]).strip()
+
+    protected = _build_protected_words(catalog)
+
+    def _is_valid_name(cand: str) -> list[str]:
+        parts = [re.sub(r"^[-:;!?.,]+|[-:;!?.,]+$", "", tok) for tok in cand.strip().split()]
+        parts = [p for p in parts if p]
+        if not parts:
+            return []
+        for p in parts:
+            if any(ch.isdigit() for ch in p):
+                return []
+            if p.lower() in protected:
+                return []
+        return parts[:2]
+
+    customer_name = ""
+
+    # Pattern 1: "Ramesh ke liye ...", "Priya ko ...", "Sohan ka bill ..."
+    m_hi = re.search(
+        r"(?:^|\s)(?:(?:mr|mrs|ms|shri)\.?\s+)?([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)\s+(?:ke\s+liye|ke\s+naam|keliye|ka\s+bill|ki\s+bill|ke\s+bill|ko|के\s+लिए|के\s+नाम|का\s+बिल|की\s+बिल|को)\b",
+        working,
+        re.IGNORECASE,
+    )
+    if m_hi:
+        valid = _is_valid_name(m_hi.group(1))
+        if valid:
+            customer_name = " ".join(w.title() if w.isascii() else w for w in valid)
+            working = (working[:m_hi.start()] + " " + working[m_hi.end():]).strip()
+
+    # Pattern 2: "bill for Priya 2 kg sugar", "for Ankit 2 maggi", "customer Aman 2 kg atta"
+    if not customer_name:
+        m_en = re.search(
+            r"(?:^|\s)(?:(?:make|create|prepare)\s+)?(?:a\s+)?(?:(?:bill|invoice)\s+)?(?:for|to|customer(?:\s+name)?|naam|name)\s*[:\-]?\s*([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)(?=\s+(?:\d|half|one|ek|two|do|three|teen|four|char|five|paanch|aur|and|$))",
+            working,
+            re.IGNORECASE,
+        )
+        if m_en:
+            valid = _is_valid_name(m_en.group(1))
+            if valid:
+                customer_name = " ".join(w.title() if w.isascii() else w for w in valid)
+                working = (working[:m_en.start()] + " " + working[m_en.end():]).strip()
+
+    # Pattern 3: Trailing "... for Priya" / "... Priya ke liye"
+    if not customer_name:
+        m_trail = re.search(
+            r"(?:\s+(?:bill\s+)?(?:for|ke\s+liye|keliye|के\s+लिए)\s+)([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)\s*$",
+            working,
+            re.IGNORECASE,
+        )
+        if m_trail:
+            valid = _is_valid_name(m_trail.group(1))
+            if valid:
+                customer_name = " ".join(w.title() if w.isascii() else w for w in valid)
+                working = working[:m_trail.start()].strip()
+
+    # Pattern 4: Known customer name mentioned directly (e.g. "Sunita 2 kg sugar")
+    if not customer_name:
+        lower_work = working.lower()
+        for cust in sorted(known_customers, key=lambda c: len(str(c.get("name") or "")), reverse=True):
+            cname = str(cust.get("name") or "").strip()
+            if not cname or cname.lower() == "cash customer":
+                continue
+            hit = re.search(rf"(?:\b(?:for|to|customer)\s+)?\b{re.escape(cname.lower())}\b(?:\s+(?:ke\s+liye|keliye|ko|ka|ke|के\s+लिए|को))?", lower_work)
+            if hit:
+                customer_name = cname
+                if not customer_phone and cust.get("phone") and cust.get("phone") != "N/A":
+                    customer_phone = str(cust.get("phone"))
+                working = (working[:hit.start()] + " " + working[hit.end():]).strip()
+                break
+
+    if customer_name and not customer_phone:
+        matched_c = next((c for c in known_customers if str(c.get("name") or "").strip().lower() == customer_name.lower()), None)
+        if matched_c and matched_c.get("phone") and matched_c.get("phone") != "N/A":
+            customer_phone = str(matched_c.get("phone"))
+
+    # Remove standalone "bill banao" / "make bill" wrappers left around items
+    working = re.sub(r"\b(?:make|create)?\s*bill\s*(?:banao|banana|hai)?\b", " ", working, flags=re.IGNORECASE).strip()
+    return (customer_name or "Cash Customer"), customer_phone, working
+
+
 def _parse_locally_with_missing(raw_text: str, catalog: list, check_stock: bool = True):
     text = _normalize_text(raw_text)
     phrases = re.split(r"\s+(?:aur|and|और|तथा|एवं)\s+|[,+&]+", text)
@@ -555,19 +667,26 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
 
     udhaar_result = _parse_udhaar(raw_text, catalog, known_customers)
     if udhaar_result and (udhaar_result["totalAmount"] > 0 or udhaar_result["intent"] == "udhaar_repayment"):
+        matched_c = next((c for c in known_customers if str(c.get("name") or "").lower() == str(udhaar_result.get("customerName") or "").lower()), None)
+        udhaar_result["customerPhone"] = str(matched_c.get("phone") or "") if matched_c and matched_c.get("phone") != "N/A" else ""
         return udhaar_result
 
-    local_items, missing_items = _parse_locally_with_missing(raw_text, catalog, check_stock=True)
+    cust_name, cust_phone, item_text = _extract_billing_customer(raw_text, catalog, known_customers)
+    local_items, missing_items = _parse_locally_with_missing(item_text or raw_text, catalog, check_stock=True)
     if local_items:
         total_calc = round(sum(it["price"] for it in local_items), 2)
-        speak_msg = f"आपका बिल ₹{total_calc} का है। बना दूँ?"
+        if cust_name != "Cash Customer":
+            speak_msg = f"{cust_name} का बिल ₹{total_calc} का है। बना दूँ?"
+        else:
+            speak_msg = f"आपका बिल ₹{total_calc} का है। बना दूँ?"
         if missing_items:
             speak_msg = f"उपलब्ध सामान का बिल ₹{total_calc} का है। {', '.join(missing_items)} स्टॉक में नहीं है।"
         return {
             "cleanedText": raw_text,
             "intent": "billing",
             "confidence": 96.0,
-            "customerName": "Cash Customer",
+            "customerName": cust_name,
+            "customerPhone": cust_phone,
             "items": local_items,
             "unavailableItems": missing_items,
             "totalAmount": total_calc,
@@ -579,7 +698,8 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
             "cleanedText": raw_text,
             "intent": "unavailable",
             "confidence": 92.0,
-            "customerName": "Cash Customer",
+            "customerName": cust_name,
+            "customerPhone": cust_phone,
             "items": [],
             "unavailableItems": missing_items,
             "totalAmount": 0.0,
@@ -593,6 +713,8 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
             )
             prompt = f"""You are Chhotu, a Kirana Store assistant. Input: "{raw_text}". Catalog: {catalog_summary}.
             Rules:
+            - Extract the spoken customer name into "customerName" if mentioned (e.g. "Priya ke liye...", "bill for Rahul"), otherwise "Cash Customer".
+            - Extract any spoken 10-digit customer phone number into "customerPhone", otherwise "".
             - Only add items that exist in the catalog into "items". Put requested items NOT in the catalog into "unavailableItems".
             - If the input is a general question or random chat, set intent="assistant_reply", items=[], totalAmount=0, and give a helpful Hindi reply in speakResponse.
             - NEVER invent dummy items or fake amounts like 40.
@@ -602,6 +724,7 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
               "intent": "billing",
               "confidence": 95.0,
               "customerName": "Cash Customer",
+              "customerPhone": "",
               "items": [],
               "unavailableItems": [],
               "totalAmount": 0.0,
@@ -611,6 +734,9 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
             clean_json = ai_raw.replace("```json", "").replace("```", "").strip()
             parsed = json.loads(clean_json)
             parsed.setdefault("unavailableItems", [])
+            parsed.setdefault("customerPhone", cust_phone or "")
+            if (not parsed.get("customerName") or parsed.get("customerName") == "Cash Customer") and cust_name != "Cash Customer":
+                parsed["customerName"] = cust_name
             return parsed
         except Exception as e:
             logger.warning("Gemini fallback skipped: %s", e)
@@ -619,7 +745,8 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
         "cleanedText": raw_text,
         "intent": "unknown",
         "confidence": 50.0,
-        "customerName": "Cash Customer",
+        "customerName": cust_name,
+        "customerPhone": cust_phone,
         "items": [],
         "unavailableItems": [],
         "totalAmount": 0.0,

@@ -605,8 +605,14 @@ export function exportFullBackupJson(data) {
 export function shareBillOnWhatsApp(bill, currentUser) {
   const items = parseBillItems(bill.items);
   const itemLines = items.map(it => `• ${it.name} (${it.qty} ${it.unit || "unit"}): ₹${it.price}`).join("\n");
-  const msg = `*${currentUser?.shopName || "Chhotu"}* - Bill #${bill.id}\nCustomer: ${bill.customer_name || "Cash Customer"}\n${itemLines}\n*Total: ₹${bill.total}*\nThank you!`;
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+  const invLabel = bill.invoice_number || `Bill #${bill.id}`;
+  const msg = `*${currentUser?.shopName || "Chhotu"}* - ${invLabel}\nCustomer: ${bill.customer_name || "Cash Customer"}${bill.customer_phone ? ` (${bill.customer_phone})` : ""}\n${itemLines}\n*Total: ₹${bill.total}*\nThank you!`;
+  const digits = String(bill.customer_phone || "").replace(/\D/g, "");
+  const prefix = digits.length === 10 ? `91${digits}` : digits;
+  const url = prefix
+    ? `https://wa.me/${prefix}?text=${encodeURIComponent(msg)}`
+    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 export function shareUdhaarReminderOnWhatsApp(customer, currentUser) {

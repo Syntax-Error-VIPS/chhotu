@@ -87,3 +87,23 @@ test("counters miscellaneous inputs and separates unavailable items cleanly", ()
   assert.equal(mixed.totalAmount, 140);
   assert.deepEqual(mixed.unavailableItems, ["Paneer"]);
 });
+
+test("hears spoken customer name and mobile number on billing voice commands", () => {
+  const hiName = parseVoiceLocally("Priya ke liye 2 kg sugar aur 1 litre cooking oil", products, customers);
+  assert.equal(hiName.intent, "billing");
+  assert.equal(hiName.customerName, "Priya");
+  assert.equal(hiName.items.length, 2);
+  assert.equal(hiName.unavailableItems.length, 0);
+
+  const enWithPhone = parseVoiceLocally("make bill for Ankit 9811223344 2 packet Maggi", products, customers);
+  assert.equal(enWithPhone.intent, "billing");
+  assert.equal(enWithPhone.customerName, "Ankit");
+  assert.equal(enWithPhone.customerPhone, "9811223344");
+  assert.deepEqual(enWithPhone.items, [{ name: "Maggi", qty: 2, unit: "packet", price: 28 }]);
+
+  const knownCust = parseVoiceLocally("Sunita 2 kg atta", products, customers);
+  assert.equal(knownCust.intent, "billing");
+  assert.equal(knownCust.customerName, "Sunita");
+  assert.equal(knownCust.customerPhone, "9123456789");
+  assert.deepEqual(knownCust.items, [{ name: "Atta", qty: 2, unit: "kg", price: 96 }]);
+});

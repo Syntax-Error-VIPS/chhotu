@@ -118,6 +118,28 @@ class VoiceParserTests(unittest.TestCase):
         self.assertEqual(over_items, [])
         self.assertTrue(any("Sugar" in m and "25" in m for m in over_missing))
 
+    def test_billing_customer_name_and_phone_extraction(self):
+        extract = self.ns["_extract_billing_customer"]
+        parse_missing = self.ns["_parse_locally_with_missing"]
+
+        cname, cphone, item_txt = extract("Priya ke liye 2 kg sugar", self.catalog, self.customers)
+        self.assertEqual(cname, "Priya")
+        self.assertEqual(cphone, "")
+        items, missing = parse_missing(item_txt, self.catalog)
+        self.assertEqual(missing, [])
+        self.assertEqual(items[0]["name"], "Sugar")
+
+        cname2, cphone2, item_txt2 = extract("make bill for Ankit 9811223344 2 packet Maggi", self.catalog, self.customers)
+        self.assertEqual(cname2, "Ankit")
+        self.assertEqual(cphone2, "9811223344")
+        items2, missing2 = parse_missing(item_txt2, self.catalog)
+        self.assertEqual(missing2, [])
+        self.assertEqual(items2[0]["name"], "Maggi")
+
+        cname3, cphone3, item_txt3 = extract("2 kg sugar", self.catalog, self.customers)
+        self.assertEqual(cname3, "Cash Customer")
+        self.assertEqual(cphone3, "")
+
 
 class FastApiRouteIntegrationTests(unittest.TestCase):
     @classmethod

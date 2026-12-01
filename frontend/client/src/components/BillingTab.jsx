@@ -45,7 +45,18 @@ export default function BillingTab({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [showQuickCust, setShowQuickCust] = useState(false);
   const [quickCust, setQuickCust] = useState({ name: '', phone: '' });
+  const [customerPhoneInput, setCustomerPhoneInput] = useState('');
+  const [phonePromptModal, setPhonePromptModal] = useState(false);
+  const [promptCustName, setPromptCustName] = useState('');
+  const [promptCustPhone, setPromptCustPhone] = useState('');
   const [tenderedInput, setTenderedInput] = useState('');
+
+  React.useEffect(() => {
+    const matched = customers.find(c => c.name === orderCustomer);
+    setCustomerPhoneInput(matched?.phone && matched.phone !== 'N/A' ? matched.phone : '');
+  }, [orderCustomer, customers]);
+
+  const isRameshShop = currentUser?.shopId === 'shop_01' || currentUser?.phone === '9876543210';
 
   const q = inventorySearch.trim().toLowerCase();
   const filteredProducts = products.filter(p => {
@@ -382,10 +393,20 @@ export default function BillingTab({
 
           {paymentMode === 'upi' && paidNow > 0 && (
             <div className={`p-3 rounded-xl border flex items-center gap-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-sky-50 border-sky-200'}`}>
-              <QrCode className="w-8 h-8 text-sky-600 shrink-0" />
+              {isRameshShop ? (
+                <img
+                  src="/ramesh-upi-qr.jpg"
+                  alt="Ramesh Shop Payment QR"
+                  className="w-16 h-16 rounded-lg border border-slate-300 bg-white p-0.5 object-contain shrink-0"
+                />
+              ) : (
+                <QrCode className="w-8 h-8 text-sky-600 shrink-0" />
+              )}
               <div className="min-w-0 text-xs">
-                <p className="font-bold">Collect ₹{paidNow} on {upiId}</p>
-                <a href={upiPayUri} className="text-sky-600 font-semibold hover:underline">Open UPI App / Show QR on Receipt</a>
+                <p className="font-bold">Collect ₹{paidNow} {isRameshShop ? 'on Store QR' : `on ${upiId}`}</p>
+                <a href={upiPayUri} className="text-sky-600 font-semibold hover:underline">
+                  {isRameshShop ? 'Customer can scan QR above or on receipt' : 'Open UPI App / Show QR on Receipt'}
+                </a>
               </div>
             </div>
           )}
@@ -413,6 +434,14 @@ export default function BillingTab({
                 </button>
               )}
             </div>
+
+            <input
+              type="tel"
+              placeholder="Customer Mobile / WhatsApp No. (optional)"
+              value={customerPhoneInput}
+              onChange={(e) => setCustomerPhoneInput(e.target.value)}
+              className={`w-full text-xs px-3.5 py-2 rounded-xl border focus:outline-none ${inputBg}`}
+            />
 
             {showQuickCust && (
               <div className={`p-3 rounded-xl border space-y-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
@@ -451,6 +480,13 @@ export default function BillingTab({
             )}
             <button
               onClick={async () => {
+                const digits = customerPhoneInput.replace(/\D/g, '');
+                if (digits.length < 10) {
+                  setPromptCustName(orderCustomer === 'Cash Customer' ? '' : orderCustomer);
+                  setPromptCustPhone(customerPhoneInput);
+                  setPhonePromptModal(true);
+                  return;
+                }
                 await onPlaceOrder({
                   subtotal,
                   discount: discountAmount,
@@ -461,9 +497,12 @@ export default function BillingTab({
                   paidAmount: paidNow,
                   udhaarAmount: udhaarPortion,
                   tenderedAmount: paymentMode === 'cash' ? tenderedNum : null,
-                  changeReturned
+                  changeReturned,
+                  customerName: orderCustomer,
+                  customerPhone: customerPhoneInput.trim()
                 });
                 setTenderedInput('');
+                setCustomerPhoneInput('');
               }}
               disabled={placingOrder}
               className={`w-full min-h-[44px] py-3 rounded-xl text-sm font-bold text-white hover:opacity-95 active:scale-[0.99] disabled:opacity-50 transition-all shadow-sm ${
@@ -627,6 +666,96 @@ export default function BillingTab({
         onClose={() => setScannerOpen(false)}
         onDetected={handleDetectedBarcode}
       />
+
+      {phonePromptModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const finalName = promptCustName.trim() || orderCustomer || 'Cash Customer';
+              const finalPhone = promptCustPhone.trim();
+              setPhonePromptModal(false);
+              await onPlaceOrder({
+                subtotal,
+                discount: discountAmount,
+                gstRate: effectiveGstRate,
+                gstAmount,
+                total: grandTotal,
+                paymentMode,
+                paidAmount: paidNow,
+                udhaarAmount: udhaarPortion,
+                tenderedAmount: paymentMode === 'cash' ? tenderedNum : null,
+                changeReturned,
+                customerName: finalName,
+                customerPhone: finalPhone
+              });
+              setTenderedInput('');
+              setCustomerPhoneInput('');
+            }}
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${cardBg}`}
+          >
+            <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
+              <h3 className="text-sm font-extrabold">Customer Number for Bill</h3>
+              <button type="button" onClick={() => setPhonePromptModal(false)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-slate-500">Ask the customer&apos;s mobile number for WhatsApp e-bill &amp; records.</p>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-500 block mb-1">Customer Name</label>
+                <input
+                  type="text"
+                  placeholder="Customer Name (optional)"
+                  value={promptCustName}
+                  onChange={(e) => setPromptCustName(e.target.value)}
+                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500 block mb-1">Mobile / WhatsApp Number</label>
+                <input
+                  type="tel"
+                  autoFocus
+                  placeholder="10-digit WhatsApp / Mobile number"
+                  value={promptCustPhone}
+                  onChange={(e) => setPromptCustPhone(e.target.value)}
+                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${inputBg}`}
+                />
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  const finalName = promptCustName.trim() || orderCustomer || 'Cash Customer';
+                  setPhonePromptModal(false);
+                  await onPlaceOrder({
+                    subtotal,
+                    discount: discountAmount,
+                    gstRate: effectiveGstRate,
+                    gstAmount,
+                    total: grandTotal,
+                    paymentMode,
+                    paidAmount: paidNow,
+                    udhaarAmount: udhaarPortion,
+                    tenderedAmount: paymentMode === 'cash' ? tenderedNum : null,
+                    changeReturned,
+                    customerName: finalName,
+                    customerPhone: ''
+                  });
+                  setTenderedInput('');
+                  setCustomerPhoneInput('');
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-slate-500/25 text-xs font-bold"
+              >
+                Skip Number
+              </button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">
+                Save &amp; Generate Bill
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'chhotu-pos-v2';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
+const CACHE_NAME = 'chhotu-pos-v3';
+const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/ramesh-upi-qr.jpg'];
 const CACHEABLE_DESTINATIONS = new Set(['document', 'script', 'style', 'image', 'font']);
 
 self.addEventListener('install', (event) => {

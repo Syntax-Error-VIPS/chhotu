@@ -207,6 +207,116 @@ function extractUnavailableName(phrase) {
   return words.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
+function buildProtectedWords(products = []) {
+  const protectedSet = new Set([
+    ...FILLER_TOKENS,
+    ...NON_PRODUCT_WORDS,
+    ...UDHAAR_ADD_WORDS,
+    ...UDHAAR_PAY_WORDS,
+    "order", "items", "item", "rupaye", "rupees", "cash", "upi", "mr", "mrs", "ms", "shri"
+  ]);
+  for (const k of Object.keys(WORD_NUMBERS)) {
+    k.split(/\s+/).forEach(w => protectedSet.add(w.toLowerCase()));
+  }
+  for (const [alias] of ALIAS_LIST) {
+    alias.split(/\s+/).forEach(w => protectedSet.add(w.toLowerCase()));
+  }
+  for (const p of products) {
+    for (const field of [p.name, p.hindi_name]) {
+      String(field || "").toLowerCase().split(/[\s/,]+/).forEach(w => {
+        if (w.trim()) protectedSet.add(w.trim());
+      });
+    }
+  }
+  return protectedSet;
+}
+
+function extractBillingCustomer(rawText, products = [], customers = []) {
+  let working = String(rawText || "").replace(/[०-९]/g, ch => DEV_MAP[ch] || ch).trim();
+  let customerPhone = "";
+
+  const phoneMatch = working.match(/(?:(?:phone|mobile|mob|number|no\.?|फोन|नंबर)\s*[:\-]?\s*)?(?:^|[^\d])([6-9]\d{9})(?!\d)/i);
+  if (phoneMatch) {
+    customerPhone = phoneMatch[1];
+    working = working.replace(phoneMatch[0], " ").trim();
+  }
+
+  const protectedSet = buildProtectedWords(products);
+  const isValidName = (cand) => {
+    const parts = cand.trim().split(/\s+/).map(t => t.replace(/^[-:;!?.,]+|[-:;!?.,]+$/g, "")).filter(Boolean);
+    if (parts.length === 0) return [];
+    for (const p of parts) {
+      if (/\d/.test(p)) return [];
+      if (protectedSet.has(p.toLowerCase())) return [];
+    }
+    return parts.slice(0, 2);
+  };
+  const fmtName = (parts) => parts.map(w => (/^[\x00-\x7F]+$/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w)).join(" ");
+
+  let customerName = "";
+
+  const mHi = working.match(/(?:^|\s)(?:(?:mr|mrs|ms|shri)\.?\s+)?([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)\s+(?:ke\s+liye|ke\s+naam|keliye|ka\s+bill|ki\s+bill|ke\s+bill|ko|के\s+लिए|के\s+नाम|का\s+बिल|की\s+बिल|को)(?=\s|$)/i);
+  if (mHi) {
+    const valid = isValidName(mHi[1]);
+    if (valid.length) {
+      customerName = fmtName(valid);
+      working = (working.slice(0, mHi.index) + " " + working.slice(mHi.index + mHi[0].length)).trim();
+    }
+  }
+
+  if (!customerName) {
+    const mEn = working.match(/(?:^|\s)(?:(?:make|create|prepare)\s+)?(?:a\s+)?(?:(?:bill|invoice)\s+)?(?:for|to|customer(?:\s+name)?|naam|name)\s*[:\-]?\s*([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)(?=\s+(?:\d|half|one|ek|two|do|three|teen|four|char|five|paanch|aur|and|$))/i);
+    if (mEn) {
+      const valid = isValidName(mEn[1]);
+      if (valid.length) {
+        customerName = fmtName(valid);
+        working = (working.slice(0, mEn.index) + " " + working.slice(mEn.index + mEn[0].length)).trim();
+      }
+    }
+  }
+
+  if (!customerName) {
+    const mTrail = working.match(/(?:\s+(?:bill\s+)?(?:for|ke\s+liye|keliye|के\s+लिए)\s+)([a-zA-Z\u0900-\u097F]+(?:\s+[a-zA-Z\u0900-\u097F]+)?)\s*$/i);
+    if (mTrail) {
+      const valid = isValidName(mTrail[1]);
+      if (valid.length) {
+        customerName = fmtName(valid);
+        working = working.slice(0, mTrail.index).trim();
+      }
+    }
+  }
+
+  if (!customerName && Array.isArray(customers)) {
+    const lowerWork = working.toLowerCase();
+    const sortedCusts = [...customers].sort((a, b) => String(b.name || "").length - String(a.name || "").length);
+    for (const c of sortedCusts) {
+      const cname = String(c.name || "").trim();
+      if (!cname || cname.toLowerCase() === "cash customer") continue;
+      const escaped = cname.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rx = new RegExp(`(?:\\b(?:for|to|customer)\\s+)?\\b${escaped}\\b(?:\\s+(?:ke\\s+liye|keliye|ko|ka|ke|के\\s+लिए|को))?`);
+      const hit = lowerWork.match(rx);
+      if (hit) {
+        customerName = cname;
+        if (!customerPhone && c.phone && c.phone !== "N/A") customerPhone = String(c.phone);
+        working = (working.slice(0, hit.index) + " " + working.slice(hit.index + hit[0].length)).trim();
+        break;
+      }
+    }
+  }
+
+  if (customerName && !customerPhone && Array.isArray(customers)) {
+    const matched = customers.find(c => String(c.name || "").trim().toLowerCase() === customerName.toLowerCase());
+    if (matched?.phone && matched.phone !== "N/A") customerPhone = String(matched.phone);
+  }
+
+  working = working.replace(/\b(?:make|create)?\s*bill\s*(?:banao|banana|hai)?\b/gi, " ").trim();
+  return {
+    customerName: customerName || "Cash Customer",
+    customerPhone,
+    cleanedForItems: working
+  };
+}
+
 function parseCatalogItemsWithMissing(normalizedText, products = [], checkStock = true) {
   const phrases = normalizedText.split(/\s+(?:aur|and|और|तथा)\s+|[,+&]+/).map(s => s.trim()).filter(Boolean);
   const items = [];
@@ -413,19 +523,25 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
     };
   }
 
-  // 6. Billing intent: only include available items, list unavailable ones separately
-  const { items, unavailableItems } = parseCatalogItemsWithMissing(txt, products);
+  // 6. Billing intent: hear customer name/phone, parse available items, list unavailable separately
+  const { customerName, customerPhone, cleanedForItems } = extractBillingCustomer(rawText, products, customers);
+  const billingNorm = normalizeVoiceText(cleanedForItems || rawText);
+  const { items, unavailableItems } = parseCatalogItemsWithMissing(billingNorm, products);
   const totalAmount = Number(items.reduce((s, it) => s + it.price, 0).toFixed(2));
 
   if (items.length > 0) {
-    const speakResponse = unavailableItems.length > 0
-      ? `उपलब्ध सामान का बिल ₹${totalAmount} का है। ${unavailableItems.join(", ")} स्टॉक में नहीं है।`
+    let speakResponse = customerName !== "Cash Customer"
+      ? `${customerName} का बिल ₹${totalAmount} का है। बना दूँ?`
       : `आपका बिल ₹${totalAmount} का है। बना दूँ?`;
+    if (unavailableItems.length > 0) {
+      speakResponse = `उपलब्ध सामान का बिल ₹${totalAmount} का है। ${unavailableItems.join(", ")} स्टॉक में नहीं है।`;
+    }
     return {
       cleanedText: rawText,
       intent: "billing",
       confidence: 96,
-      customerName: "Cash Customer",
+      customerName,
+      customerPhone,
       items,
       unavailableItems,
       totalAmount,
@@ -438,7 +554,8 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
       cleanedText: rawText,
       intent: "unavailable",
       confidence: 92,
-      customerName: "Cash Customer",
+      customerName,
+      customerPhone,
       items: [],
       unavailableItems,
       totalAmount: 0,
@@ -450,7 +567,8 @@ export function parseVoiceLocally(rawText, products = [], customers = []) {
     cleanedText: rawText,
     intent: "unknown",
     confidence: 50,
-    customerName: "Cash Customer",
+    customerName,
+    customerPhone,
     items: [],
     unavailableItems: [],
     totalAmount: 0,

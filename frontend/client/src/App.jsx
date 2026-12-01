@@ -164,6 +164,8 @@ export default function App() {
   const [interimTranscript, setInterimTranscript] = useState('');
   const [aiProcessing, setAiProcessing] = useState(false);
   const [confirmationPending, setConfirmationPending] = useState(null);
+  const [voicePhonePrompt, setVoicePhonePrompt] = useState(null);
+  const [voicePhoneDraft, setVoicePhoneDraft] = useState({ name: '', phone: '' });
   const [manualInputOpen, setManualInputOpen] = useState(false);
   const [manualText, setManualText] = useState('');
   const [lastAction, setLastAction] = useState(null);
@@ -681,15 +683,21 @@ export default function App() {
         return;
       }
       aiResult = resolveUdhaarRepaymentAmount(aiResult);
-      setConfirmationPending(aiResult);
-      speak(aiResult.speakResponse);
+      const matchedCust = customers.find(c => c.name.toLowerCase() === String(aiResult.customerName || '').toLowerCase());
+      const resolvedPhone = aiResult.customerPhone || (matchedCust?.phone && matchedCust.phone !== 'N/A' ? matchedCust.phone : '');
+      const hydratedResult = { ...aiResult, customerPhone: resolvedPhone };
+      setConfirmationPending(hydratedResult);
+      speak(hydratedResult.speakResponse);
     } catch {
       let localFallback = parseVoiceLocally(rawText, products, customers);
       if (handleImmediateVoiceIntent(localFallback)) return;
       if (localFallback.items.length > 0) {
         localFallback = resolveUdhaarRepaymentAmount(localFallback);
-        setConfirmationPending(localFallback);
-        speak(localFallback.speakResponse);
+        const matchedCust = customers.find(c => c.name.toLowerCase() === String(localFallback.customerName || '').toLowerCase());
+        const resolvedPhone = localFallback.customerPhone || (matchedCust?.phone && matchedCust.phone !== 'N/A' ? matchedCust.phone : '');
+        const hydratedLocal = { ...localFallback, customerPhone: resolvedPhone };
+        setConfirmationPending(hydratedLocal);
+        speak(hydratedLocal.speakResponse);
       } else {
         setErrorMsg("Could not understand command offline. Try e.g. '2 kg sugar'.");
       }
@@ -710,6 +718,7 @@ export default function App() {
     const createdBill = {
       id: extras.id || Date.now(),
       customer_name: customerName || 'Cash Customer',
+      customer_phone: extras.customerPhone || '',
       items: orderItems,
       invoice_number: extras.invoice_number || undefined,
       subtotal: extras.subtotal ?? totalAmount,
@@ -896,6 +905,21 @@ export default function App() {
     notifySuccess('Resumed parked bill.');
   };
 
+  const upsertCustomerPhone = async (rawName, rawPhone) => {
+    const cleanName = String(rawName || '').trim();
+    const cleanPhone = String(rawPhone || '').trim();
+    if (!cleanPhone && (!cleanName || cleanName === 'Cash Customer')) return;
+    const effectiveName = cleanName && cleanName !== 'Cash Customer' ? cleanName : `Customer ${cleanPhone.slice(-4)}`;
+    const existing = customers.find(c => c.name.toLowerCase() === effectiveName.toLowerCase());
+    if (existing) {
+      if (cleanPhone && cleanPhone !== existing.phone) {
+        await handleUpdateCustomerPhone(existing.id, cleanPhone);
+      }
+      return existing;
+    }
+    return handleQuickAddCustomer(effectiveName, cleanPhone || 'N/A');
+  };
+
   const handlePlaceCartOrder = async (totals) => {
     if (cart.length === 0 || placingOrder) return;
     setPlacingOrder(true);
@@ -916,10 +940,13 @@ export default function App() {
     const paidAmount = totals?.paidAmount ?? (mode === 'udhaar' ? 0 : totalAmount);
     const udhaarAmount = totals?.udhaarAmount ?? (mode === 'udhaar' ? totalAmount : 0);
 
-    const selectedCustObj = customers.find(c => c.name === orderCustomer);
-    const customerName = (mode === 'udhaar' || mode === 'split') && orderCustomer === 'Cash Customer'
+    const requestedName = totals?.customerName || orderCustomer || 'Cash Customer';
+    const customerName = (mode === 'udhaar' || mode === 'split') && requestedName === 'Cash Customer'
       ? (customers[0]?.name || 'Credit Customer')
-      : (orderCustomer || 'Cash Customer');
+      : requestedName;
+    const customerPhone = (totals?.customerPhone || '').trim();
+    if (customerPhone) await upsertCustomerPhone(customerName, customerPhone);
+    const selectedCustObj = customers.find(c => c.name.toLowerCase() === customerName.toLowerCase());
 
     const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
       shop_id: shopId,
@@ -954,6 +981,7 @@ export default function App() {
     const createdBillObj = applyOrderLocally(customerName, orderItems, createdRow?.total ?? totalAmount, {
       ...totals,
       id: createdBillId,
+      customerPhone,
       invoice_number: createdRow?.invoice_number,
       cgst_amount: createdRow?.cgst_amount,
       sgst_amount: createdRow?.sgst_amount,
@@ -1233,14 +1261,20 @@ export default function App() {
     });
   };
 
-  const handleConfirmHaan = async () => {
-    if (!confirmationPending) return;
-    const { intent, items, total, customerName, totalAmount, rawText } = confirmationPending;
-    const voicePayMode = confirmationPending.paymentMode || 'cash';
+  const executeVoiceConfirm = async (pendingObj) => {
+    if (!pendingObj) return;
+    const { intent, items, total, customerName, customerPhone, totalAmount, rawText } = pendingObj;
+    const voicePayMode = pendingObj.paymentMode || 'cash';
     const finalTotal = Number(total || totalAmount || 0);
+    const cleanPhone = String(customerPhone || '').trim();
+    const cleanName = String(customerName || '').trim() || 'Cash Customer';
     try {
+      if ((intent === 'billing' || intent === 'udhaar_add') && cleanPhone) {
+        await upsertCustomerPhone(cleanName, cleanPhone);
+      }
+
       if (intent === 'billing' && voicePayMode === 'udhaar') {
-        const custTarget = (!customerName || customerName === 'Cash Customer') ? (customers[0]?.name || 'Credit Customer') : customerName;
+        const custTarget = (!cleanName || cleanName === 'Cash Customer') ? (customers[0]?.name || 'Credit Customer') : cleanName;
         const createdBillObj = await recordUdhaarTransaction({
           customerName: custTarget,
           amount: finalTotal,
@@ -1248,37 +1282,49 @@ export default function App() {
           note: rawText || 'Voice Udhaar Bill',
           orderItems: items || []
         });
-        if (createdBillObj) setPreviewBill(createdBillObj);
+        if (createdBillObj) setPreviewBill({ ...createdBillObj, customer_phone: cleanPhone });
       } else if (intent === 'billing') {
+        const matchedCust = customers.find(c => c.name.toLowerCase() === cleanName.toLowerCase());
         const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
           shop_id: shopId,
-          customer_name: customerName,
+          customer_name: cleanName,
+          customer_id: matchedCust?.id || null,
           items,
           total: finalTotal,
-          payment_mode: voicePayMode
+          payment_mode: voicePayMode,
+          cashier_name: currentUser?.name || ''
         });
-        const createdId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+        const createdRow = Array.isArray(billRes.data) ? billRes.data[0] : billRes.data;
+        const createdId = createdRow?.id;
         saveUndoSnapshot(
           `Bill ₹${finalTotal}`,
           createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null,
           [billRes.opId]
         );
-        const createdBillObj = applyOrderLocally(customerName, items || [], finalTotal, { id: createdId, paymentMode: voicePayMode });
+        const createdBillObj = applyOrderLocally(cleanName, items || [], createdRow?.total ?? finalTotal, {
+          id: createdId,
+          invoice_number: createdRow?.invoice_number,
+          cgst_amount: createdRow?.cgst_amount,
+          sgst_amount: createdRow?.sgst_amount,
+          igst_amount: createdRow?.igst_amount,
+          customerPhone: cleanPhone,
+          paymentMode: voicePayMode
+        });
         setPreviewBill(createdBillObj);
-        notifySuccess(`Bill of ₹${finalTotal} generated.`);
-        speak(`₹${finalTotal} का बिल बन गया है।`);
+        notifySuccess(`Bill of ₹${createdBillObj.total} generated for ${cleanName}.`);
+        speak(`${cleanName === 'Cash Customer' ? 'आपका' : cleanName + ' का'} ₹${createdBillObj.total} का बिल बन गया है।`);
       } else if (intent === 'udhaar_add') {
         const createdBillObj = await recordUdhaarTransaction({
-          customerName,
+          customerName: cleanName,
           amount: finalTotal,
           type: 'credit',
           note: rawText || 'Voice Udhaar',
           orderItems: items || []
         });
-        if (createdBillObj) setPreviewBill(createdBillObj);
+        if (createdBillObj) setPreviewBill({ ...createdBillObj, customer_phone: cleanPhone });
       } else if (intent === 'udhaar_repayment') {
         await recordUdhaarTransaction({
-          customerName,
+          customerName: cleanName,
           amount: finalTotal,
           type: 'payment',
           note: rawText || 'Voice Payment'
@@ -1306,6 +1352,22 @@ export default function App() {
       setErrorMsg("Error updating data.");
     }
     setConfirmationPending(null);
+  };
+
+  const handleConfirmHaan = async () => {
+    if (!confirmationPending) return;
+    if (confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') {
+      const digits = String(confirmationPending.customerPhone || '').replace(/\D/g, '');
+      if (digits.length < 10) {
+        setVoicePhoneDraft({
+          name: confirmationPending.customerName === 'Cash Customer' ? '' : (confirmationPending.customerName || ''),
+          phone: confirmationPending.customerPhone || ''
+        });
+        setVoicePhonePrompt(confirmationPending);
+        return;
+      }
+    }
+    await executeVoiceConfirm(confirmationPending);
   };
 
   const handleUpdateProfile = async (updates) => {
@@ -1958,14 +2020,28 @@ export default function App() {
                           </div>
 
                           <div className="space-y-3">
-                            <div className="flex justify-between items-center pb-2 border-b border-slate-500/15 gap-2">
-                              <span className="text-xs font-bold text-slate-500 uppercase">Customer</span>
-                              <input
-                                type="text"
-                                value={confirmationPending.customerName || ''}
-                                onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
-                                className={`text-right text-sm font-semibold px-3 py-1.5 rounded-lg border w-44 focus:outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
-                              />
+                            <div className="space-y-2 pb-2 border-b border-slate-500/15">
+                              <div className="flex justify-between items-center gap-2">
+                                <span className="text-xs font-bold text-slate-500 uppercase">Customer</span>
+                                <input
+                                  type="text"
+                                  value={confirmationPending.customerName || ''}
+                                  onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
+                                  className={`text-right text-sm font-semibold px-3 py-1.5 rounded-lg border w-44 focus:outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
+                                />
+                              </div>
+                              {(confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') && (
+                                <div className="flex justify-between items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-500 uppercase">Mobile No.</span>
+                                  <input
+                                    type="tel"
+                                    placeholder="WhatsApp / Mobile"
+                                    value={confirmationPending.customerPhone || ''}
+                                    onChange={(e) => setConfirmationPending({ ...confirmationPending, customerPhone: e.target.value })}
+                                    className={`text-right text-xs font-semibold px-3 py-1.5 rounded-lg border w-44 focus:outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
+                                  />
+                                </div>
+                              )}
                             </div>
                             {confirmationPending.items?.map((it, i) => (
                               <div key={i} className="flex items-center justify-between text-sm gap-2">
@@ -2274,6 +2350,73 @@ export default function App() {
         }}
         onShareWhatsApp={(b) => shareBillOnWhatsApp(b, currentUser)}
       />
+
+      {voicePhonePrompt && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const nextPending = {
+                ...voicePhonePrompt,
+                customerName: voicePhoneDraft.name.trim() || voicePhonePrompt.customerName || 'Cash Customer',
+                customerPhone: voicePhoneDraft.phone.trim()
+              };
+              setVoicePhonePrompt(null);
+              await executeVoiceConfirm(nextPending);
+            }}
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${cardBg}`}
+          >
+            <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
+              <h3 className="text-sm font-extrabold">Customer Number Before Billing</h3>
+              <button type="button" onClick={() => setVoicePhonePrompt(null)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-slate-500">Ask the customer&apos;s mobile number before generating the bill.</p>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-500 block mb-1">Customer Name</label>
+                <input
+                  type="text"
+                  placeholder="Customer Name"
+                  value={voicePhoneDraft.name}
+                  onChange={(e) => setVoicePhoneDraft({ ...voicePhoneDraft, name: e.target.value })}
+                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500 block mb-1">Mobile / WhatsApp Number</label>
+                <input
+                  type="tel"
+                  autoFocus
+                  placeholder="10-digit WhatsApp / Mobile number"
+                  value={voicePhoneDraft.phone}
+                  onChange={(e) => setVoicePhoneDraft({ ...voicePhoneDraft, phone: e.target.value })}
+                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
+                />
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextPending = {
+                    ...voicePhonePrompt,
+                    customerName: voicePhoneDraft.name.trim() || voicePhonePrompt.customerName || 'Cash Customer',
+                    customerPhone: ''
+                  };
+                  setVoicePhonePrompt(null);
+                  await executeVoiceConfirm(nextPending);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-slate-500/25 text-xs font-bold"
+              >
+                Skip Number
+              </button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">
+                Save &amp; Generate Bill
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
