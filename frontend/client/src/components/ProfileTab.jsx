@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   User, Store, Volume2, VolumeX, Moon, Sun, Download, Upload,
-  Share2, ExternalLink, LogOut, Check, FileSpreadsheet, ShieldCheck, Copy, RotateCcw
+  Share2, ExternalLink, LogOut, Check, FileSpreadsheet, ShieldCheck, Copy, Wallet, Users, History
 } from 'lucide-react';
 
 export default function ProfileTab({
@@ -19,13 +19,16 @@ export default function ProfileTab({
   onShareDayEndWhatsApp,
   onDownloadDayEndPdf,
   onExportBillsCsv,
+  onExportGstr1Csv,
   onExportInventoryCsv,
   onExportLedgerCsv,
   onExportBackupJson,
   onImportBackupJson,
   onOpenCustomerOrderView,
-  onResetDemo,
-  onLogout
+  onOpenOpsModal,
+  onNotifyError,
+  onLogout,
+  onLogoutAllDevices
 }) {
   const [form, setForm] = useState({
     name: currentUser?.name || '',
@@ -50,6 +53,16 @@ export default function ProfileTab({
     });
   }, [currentUser]);
 
+  const isDirty = (
+    form.name !== (currentUser?.name || '')
+    || form.phone !== (currentUser?.phone || '')
+    || form.email !== (currentUser?.email || '')
+    || form.shopName !== (currentUser?.shopName || '')
+    || form.address !== (currentUser?.address || '')
+    || form.gstin !== (currentUser?.gstin || '')
+    || form.upiId !== (currentUser?.upiId || '')
+  );
+
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const inputCls = isDarkMode
     ? 'w-full px-3.5 py-2.5 text-xs border border-slate-700 bg-slate-950 text-slate-100 rounded-xl focus:outline-none focus:border-teal-500'
@@ -71,7 +84,7 @@ export default function ProfileTab({
         const parsed = JSON.parse(String(reader.result || '{}'));
         onImportBackupJson(parsed);
       } catch {
-        alert('Invalid JSON backup file.');
+        onNotifyError?.('Invalid JSON backup file.');
       }
     };
     reader.readAsText(file);
@@ -89,20 +102,35 @@ export default function ProfileTab({
             <h2 className="text-base font-bold">{currentUser?.name}</h2>
             <p className="text-xs text-slate-500">{currentUser?.shopName} • Shop ID: <span className="font-mono">{shopId}</span></p>
             <span className="inline-flex items-center gap-1 mt-1 text-xs font-semibold text-emerald-600">
-              <ShieldCheck className="w-4 h-4" /> Authenticated Store Session
+              <ShieldCheck className="w-4 h-4" /> Role: <span className="uppercase">{currentUser?.role || 'owner'}</span>
             </span>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {shopId === 'shop_01' && onResetDemo && (
-            <button
-              onClick={onResetDemo}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Demo Data
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onOpenOpsModal?.('shift')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}
+          >
+            <Wallet className="w-4 h-4 text-teal-600" />
+            Cash Shift
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenOpsModal?.('staff')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}
+          >
+            <Users className="w-4 h-4 text-teal-600" />
+            Staff &amp; PIN
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenOpsModal?.('audit')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}
+          >
+            <History className="w-4 h-4 text-teal-600" />
+            Audit Log
+          </button>
           <button
             onClick={onLogout}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-red-600/10 text-red-600 hover:bg-red-600 hover:text-white text-xs font-bold transition-colors"
@@ -110,15 +138,32 @@ export default function ProfileTab({
             <LogOut className="w-4 h-4" />
             Sign Out
           </button>
+          {onLogoutAllDevices && (
+            <button
+              type="button"
+              onClick={onLogoutAllDevices}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-red-500/30 text-red-500 hover:bg-red-600 hover:text-white text-xs font-bold transition-colors"
+              title="Revoke sessions on all devices"
+            >
+              Sign Out All
+            </button>
+          )}
         </div>
       </div>
 
       <div className="lg:grid lg:grid-cols-12 lg:gap-6 space-y-6 lg:space-y-0">
         <form onSubmit={handleSave} className={`lg:col-span-7 p-5 border rounded-2xl space-y-4 ${cardBg}`}>
-          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-            <User className="w-4 h-4 text-teal-600" />
-            Store Profile & Tax Settings
-          </h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+              <User className="w-4 h-4 text-teal-600" />
+              Store Profile &amp; Tax Settings
+            </h3>
+            {isDirty && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 text-xs font-bold">
+                Unsaved changes
+              </span>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -202,7 +247,7 @@ export default function ProfileTab({
               </select>
             </div>
             <p className="text-xs text-slate-500 pt-1">
-              Shortcuts: <span className="font-mono font-semibold">Space</span> Mic • <span className="font-mono font-semibold">/</span> Search • <span className="font-mono font-semibold">Enter</span> Confirm • <span className="font-mono font-semibold">Esc</span> Close
+              Shortcuts: <span className="font-mono font-semibold">Ctrl+K</span> Quick Jump • <span className="font-mono font-semibold">Space</span> Mic • <span className="font-mono font-semibold">/</span> Search
             </p>
           </div>
 
@@ -271,9 +316,10 @@ export default function ProfileTab({
           <div className={`p-5 border rounded-2xl space-y-3 ${cardBg}`}>
             <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              Accountant CSV & Backups
+              GST Filing (GSTR-1), CA Exports &amp; Backups
             </h3>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={onExportGstr1Csv} className={`py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}>GSTR-1 CSV</button>
               <button type="button" onClick={onExportBillsCsv} className={`py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}>Bills CSV</button>
               <button type="button" onClick={onExportInventoryCsv} className={`py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}>Stock CSV</button>
               <button type="button" onClick={onExportLedgerCsv} className={`py-2 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}>Udhaar CSV</button>

@@ -60,60 +60,22 @@ export function buildSimplePdfBlob(lines) {
   return new Blob([pdf], { type: "application/pdf" });
 }
 
-// Render lines onto paginated HTML5 Canvases so Devanagari/Hindi & ₹ render crisply across multiple A4 pages
-export function buildUnicodePdfBlob(lines) {
+function encodeCanvasesToPdfBlob(canvases, fallbackLines) {
   try {
-    if (typeof document === "undefined") return buildSimplePdfBlob(lines);
-    const width = 900;
-    const height = 1160;
-    const lineHeight = 32;
-    const padding = 52;
-    const maxLinesPerPage = Math.floor((height - padding * 2) / lineHeight);
-
-    const chunks = [];
-    for (let i = 0; i < lines.length; i += maxLinesPerPage) {
-      chunks.push(lines.slice(i, i + maxLinesPerPage));
-    }
-    if (chunks.length === 0) chunks.push(["Empty document"]);
-
     const pageImages = [];
-    for (let pageIdx = 0; pageIdx < chunks.length; pageIdx++) {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return buildSimplePdfBlob(lines);
-
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#0F172A";
-
-      chunks[pageIdx].forEach((line, idx) => {
-        if (pageIdx === 0 && idx === 0) {
-          ctx.font = "700 24px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
-        } else {
-          ctx.font = "500 18px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
-        }
-        ctx.fillText(String(line || ""), padding, padding + idx * lineHeight);
-      });
-
-      ctx.fillStyle = "#64748B";
-      ctx.font = "500 13px 'Plus Jakarta Sans', sans-serif";
-      ctx.fillText(`Page ${pageIdx + 1} of ${chunks.length}`, width - 135, height - 24);
-
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+    for (const canvas of canvases) {
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
       const base64 = dataUrl.split(",")[1];
-      if (!base64) return buildSimplePdfBlob(lines);
+      if (!base64) return buildSimplePdfBlob(fallbackLines);
       const binaryStr = atob(base64);
       const imgBytes = new Uint8Array(binaryStr.length);
       for (let i = 0; i < binaryStr.length; i++) {
         imgBytes[i] = binaryStr.charCodeAt(i);
       }
-      pageImages.push(imgBytes);
+      pageImages.push({ imgBytes, width: canvas.width, height: canvas.height });
     }
 
     const pageW = 612;
-    const pageH = Math.round((height / width) * pageW);
     const encoder = new TextEncoder();
     const parts = [];
     const offsets = [0];
@@ -135,7 +97,8 @@ export function buildUnicodePdfBlob(lines) {
     offsets.push(byteLen);
     pushStr(`2 0 obj << /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(" ")}] /Count ${pageImages.length} >> endobj\n`);
 
-    pageImages.forEach((imgBytes, idx) => {
+    pageImages.forEach(({ imgBytes, width, height }, idx) => {
+      const pageH = Math.round((height / width) * pageW);
       const pageObjId = 3 + idx * 3;
       const imgObjId = pageObjId + 1;
       const contentObjId = pageObjId + 2;
@@ -159,6 +122,292 @@ export function buildUnicodePdfBlob(lines) {
     pushStr(`trailer << /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
 
     return new Blob(parts, { type: "application/pdf" });
+  } catch {
+    return buildSimplePdfBlob(fallbackLines);
+  }
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+export function buildStyledInvoicePdfBlob(bill, currentUser, fallbackLines) {
+  try {
+    if (typeof document === "undefined") return buildSimplePdfBlob(fallbackLines);
+    const items = parseBillItems(bill.items);
+    const itemsPerPage = 14;
+    const chunks = [];
+    for (let i = 0; i < Math.max(1, items.length); i += itemsPerPage) {
+      chunks.push(items.slice(i, i + itemsPerPage));
+    }
+
+    const width = 960;
+    const height = 1280;
+    const shopName = currentUser?.shopName || "Chhotu Kirana Store";
+    const upiId = currentUser?.upiId || "rameshkirana@upi";
+    const mode = bill.is_return ? "CREDIT NOTE" : (bill.payment_mode || "cash").toUpperCase();
+    const dateStr = (bill.date || bill.created_at || new Date().toISOString()).slice(0, 19).replace("T", " ");
+
+    const canvases = chunks.map((pageItems, pageIdx) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+
+      // White paper background
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, width, height);
+
+      // Top branded teal header band
+      ctx.fillStyle = bill.is_return ? "#B91C1C" : "#0F766E";
+      ctx.fillRect(0, 0, width, 168);
+
+      // Brand monogram badge
+      ctx.fillStyle = "#FFFFFF";
+      drawRoundedRect(ctx, 48, 36, 56, 56, 14);
+      ctx.fill();
+      ctx.fillStyle = bill.is_return ? "#B91C1C" : "#0F766E";
+      ctx.font = "800 28px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText((shopName[0] || "C").toUpperCase(), 66, 74);
+
+      // Shop Header Text
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "800 26px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+      ctx.fillText(shopName, 120, 62);
+      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      ctx.font = "500 15px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+      ctx.fillText(
+        `${currentUser?.address || "Retail Store"}  •  GSTIN: ${currentUser?.gstin || "Unregistered"}  •  Ph: ${currentUser?.phone || "N/A"}`,
+        120,
+        92
+      );
+      ctx.fillText(`UPI: ${upiId}`, 120, 118);
+
+      // Right Invoice Pill
+      ctx.fillStyle = "rgba(15,23,42,0.28)";
+      drawRoundedRect(ctx, width - 270, 34, 222, 98, 14);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "800 16px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(bill.is_return ? "CREDIT NOTE" : "TAX INVOICE", width - 250, 64);
+      ctx.font = "700 18px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`#${bill.id}`, width - 250, 92);
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "500 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(dateStr, width - 250, 116);
+
+      // Metadata Cards
+      ctx.fillStyle = "#F8FAFC";
+      drawRoundedRect(ctx, 48, 194, 420, 92, 12);
+      ctx.fill();
+      ctx.strokeStyle = "#E2E8F0";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = "#64748B";
+      ctx.font = "700 12px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("BILLED TO", 68, 220);
+      ctx.fillStyle = "#0F172A";
+      ctx.font = "700 20px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+      ctx.fillText(bill.customer_name || "Cash Customer", 68, 248);
+      ctx.fillStyle = "#475569";
+      ctx.font = "500 14px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`Payment Mode: ${mode}`, 68, 272);
+
+      ctx.fillStyle = "#F0FDFA";
+      drawRoundedRect(ctx, 492, 194, 420, 92, 12);
+      ctx.fill();
+      ctx.strokeStyle = "#99F6E4";
+      ctx.stroke();
+
+      ctx.fillStyle = "#0F766E";
+      ctx.font = "700 12px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("INVOICE TOTAL", 512, 220);
+      ctx.fillStyle = "#0F172A";
+      ctx.font = "800 26px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`₹${bill.total}`, 512, 254);
+      ctx.fillStyle = "#0F766E";
+      ctx.font = "600 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(
+        bill.payment_mode === "udhaar" ? "Added to Customer Khata" : bill.payment_mode === "split" ? `Paid ₹${bill.paid_amount ?? 0} • Due ₹${bill.udhaar_amount ?? 0}` : "Settled in Full",
+        512,
+        276
+      );
+
+      // Table Header
+      const tableY = 314;
+      ctx.fillStyle = "#0F172A";
+      drawRoundedRect(ctx, 48, tableY, width - 96, 42, 8);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "700 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("#", 64, tableY + 26);
+      ctx.fillText("ITEM / HSN", 106, tableY + 26);
+      ctx.fillText("QTY", 520, tableY + 26);
+      ctx.fillText("RATE", 635, tableY + 26);
+      ctx.fillText("GST", 740, tableY + 26);
+      ctx.fillText("AMOUNT", 830, tableY + 26);
+
+      // Rows
+      let rowY = tableY + 46;
+      pageItems.forEach((it, idx) => {
+        const globalIdx = pageIdx * itemsPerPage + idx + 1;
+        ctx.fillStyle = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        ctx.fillRect(48, rowY, width - 96, 44);
+        ctx.strokeStyle = "#E2E8F0";
+        ctx.beginPath();
+        ctx.moveTo(48, rowY + 44);
+        ctx.lineTo(width - 48, rowY + 44);
+        ctx.stroke();
+
+        const qty = Number(it.qty || 1);
+        const lineAmt = Number(it.price || 0);
+        const rate = qty > 0 ? Number((lineAmt / qty).toFixed(2)) : lineAmt;
+        const hsn = it.hsn_code ? ` [HSN ${it.hsn_code}]` : "";
+        const itemLabel = `${it.name}${hsn}`;
+
+        ctx.fillStyle = "#64748B";
+        ctx.font = "600 14px 'Plus Jakarta Sans', sans-serif";
+        ctx.fillText(String(globalIdx), 64, rowY + 28);
+
+        ctx.fillStyle = "#0F172A";
+        ctx.font = "600 15px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+        ctx.fillText(itemLabel.slice(0, 34), 106, rowY + 28);
+
+        ctx.fillStyle = "#334155";
+        ctx.font = "500 14px 'Plus Jakarta Sans', sans-serif";
+        ctx.fillText(`${qty} ${it.unit || "u"}`, 520, rowY + 28);
+        ctx.fillText(`₹${rate}`, 635, rowY + 28);
+        ctx.fillText(`${Number(it.gst_rate || 0)}%`, 740, rowY + 28);
+
+        ctx.fillStyle = "#0F172A";
+        ctx.font = "700 15px 'Plus Jakarta Sans', sans-serif";
+        ctx.fillText(`₹${lineAmt}`, 830, rowY + 28);
+
+        rowY += 44;
+      });
+
+      // Summary & Status Seal on last page
+      if (pageIdx === chunks.length - 1) {
+        const sumY = Math.max(rowY + 26, 940);
+
+        // Status Seal
+        ctx.save();
+        ctx.translate(150, sumY + 75);
+        ctx.rotate(-0.14);
+        const stampColor = bill.is_return || bill.payment_mode === "udhaar" ? "#DC2626" : "#0F766E";
+        ctx.strokeStyle = stampColor;
+        ctx.lineWidth = 4;
+        drawRoundedRect(ctx, -90, -28, 180, 56, 10);
+        ctx.stroke();
+        ctx.fillStyle = stampColor;
+        ctx.font = "800 22px 'Plus Jakarta Sans', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(bill.is_return ? "RETURNED" : bill.payment_mode === "udhaar" ? "UDHAAR DUE" : bill.payment_mode === "split" ? "SPLIT PAY" : "PAID", 0, 8);
+        ctx.restore();
+        ctx.textAlign = "left";
+
+        // Summary Box
+        ctx.fillStyle = "#F8FAFC";
+        drawRoundedRect(ctx, 540, sumY, 372, 185, 14);
+        ctx.fill();
+        ctx.strokeStyle = "#CBD5E1";
+        ctx.stroke();
+
+        const sub = bill.subtotal ?? bill.total;
+        const disc = Number(bill.discount || 0);
+        const gst = Number(bill.gst_amount || 0);
+        ctx.fillStyle = "#475569";
+        ctx.font = "600 15px 'Plus Jakarta Sans', sans-serif";
+        ctx.fillText("Subtotal", 564, sumY + 34);
+        ctx.fillText(`₹${sub}`, 820, sumY + 34);
+
+        ctx.fillText("Discount", 564, sumY + 62);
+        ctx.fillStyle = "#059669";
+        ctx.fillText(`-₹${disc}`, 820, sumY + 62);
+
+        ctx.fillStyle = "#475569";
+        ctx.fillText(`CGST + SGST (${bill.gst_rate ?? 0}%)`, 564, sumY + 90);
+        ctx.fillText(`₹${gst}`, 820, sumY + 90);
+
+        ctx.fillStyle = "#0F766E";
+        drawRoundedRect(ctx, 558, sumY + 114, 336, 52, 10);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "800 18px 'Plus Jakarta Sans', sans-serif";
+        ctx.fillText(bill.is_return ? "CREDIT TOTAL" : "GRAND TOTAL", 576, sumY + 146);
+        ctx.fillText(`₹${bill.total}`, 805, sumY + 146);
+      }
+
+      // Footer
+      ctx.fillStyle = "#64748B";
+      ctx.font = "500 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`Generated by Chhotu POS • ${shopName} • Page ${pageIdx + 1}/${chunks.length}`, 48, height - 34);
+      return canvas;
+    });
+
+    return encodeCanvasesToPdfBlob(canvases, fallbackLines);
+  } catch {
+    return buildUnicodePdfBlob(fallbackLines);
+  }
+}
+
+// Render lines onto paginated HTML5 Canvases so Devanagari/Hindi & ₹ render crisply across multiple A4 pages
+export function buildUnicodePdfBlob(lines) {
+  try {
+    if (typeof document === "undefined") return buildSimplePdfBlob(lines);
+    const width = 900;
+    const height = 1160;
+    const lineHeight = 32;
+    const padding = 52;
+    const maxLinesPerPage = Math.floor((height - padding * 2) / lineHeight);
+
+    const chunks = [];
+    for (let i = 0; i < lines.length; i += maxLinesPerPage) {
+      chunks.push(lines.slice(i, i + maxLinesPerPage));
+    }
+    if (chunks.length === 0) chunks.push(["Empty document"]);
+
+    const canvases = [];
+    for (let pageIdx = 0; pageIdx < chunks.length; pageIdx++) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return buildSimplePdfBlob(lines);
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#0F766E";
+      ctx.fillRect(0, 0, width, 10);
+      ctx.fillStyle = "#0F172A";
+
+      chunks[pageIdx].forEach((line, idx) => {
+        if (pageIdx === 0 && idx === 0) {
+          ctx.font = "700 24px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+        } else {
+          ctx.font = "500 18px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+        }
+        ctx.fillText(String(line || ""), padding, padding + idx * lineHeight);
+      });
+
+      ctx.fillStyle = "#64748B";
+      ctx.font = "500 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`Page ${pageIdx + 1} of ${chunks.length}`, width - 135, height - 24);
+      canvases.push(canvas);
+    }
+
+    return encodeCanvasesToPdfBlob(canvases, lines);
   } catch {
     return buildSimplePdfBlob(lines);
   }
@@ -216,7 +465,7 @@ export function exportBillPdf(bill, currentUser) {
   }
   lines.push("Thank you for shopping with us!");
 
-  triggerDownload(buildUnicodePdfBlob(lines), `bill_${bill.id}.pdf`);
+  triggerDownload(buildStyledInvoicePdfBlob(bill, currentUser, lines), `bill_${bill.id}.pdf`);
 }
 
 export function exportAllBillsPdf(bills, currentUser) {
@@ -297,6 +546,32 @@ export function exportBillsCsv(bills) {
   });
   const csv = "\uFEFF" + rows.map(r => r.map(escapeCsv).join(",")).join("\n");
   triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "chhotu_bills_ca.csv");
+}
+
+export function exportGstr1Csv(bills) {
+  const rows = [["Invoice No", "Invoice Date", "Customer Name", "Supply Type", "HSN Codes", "Taxable Value", "GST Rate %", "CGST", "SGST", "Total Invoice Value"]];
+  bills.forEach((b) => {
+    const items = parseBillItems(b.items);
+    const hsnSet = Array.from(new Set(items.map(it => it.hsn_code).filter(Boolean))).join("; ") || "Mixed";
+    const total = Number(b.total || 0);
+    const gstAmt = Number(b.gst_amount || 0);
+    const taxable = Number(Math.max(0, total - gstAmt).toFixed(2));
+    const half = Number((gstAmt / 2).toFixed(2));
+    rows.push([
+      `INV-${b.id}`,
+      (b.date || b.created_at || "").slice(0, 10),
+      b.customer_name || "Cash Customer",
+      b.is_return ? "Credit Note" : "B2C/Retail",
+      hsnSet,
+      taxable,
+      b.gst_rate ?? 0,
+      half,
+      half,
+      total
+    ]);
+  });
+  const csv = "\uFEFF" + rows.map(r => r.map(escapeCsv).join(",")).join("\n");
+  triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "chhotu_gstr1_summary.csv");
 }
 
 export function exportInventoryCsv(products) {

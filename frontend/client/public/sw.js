@@ -1,5 +1,6 @@
-const CACHE_NAME = 'chhotu-pos-v1';
+const CACHE_NAME = 'chhotu-pos-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
+const CACHEABLE_DESTINATIONS = new Set(['document', 'script', 'style', 'image', 'font']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -19,13 +20,35 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
+  const dest = event.request.destination;
+
+  if (dest === 'script' || dest === 'style' || dest === 'font' || dest === 'image') {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        const networkFetch = fetch(event.request)
+          .then((res) => {
+            if (res && res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        if (res && res.ok && (!dest || CACHEABLE_DESTINATIONS.has(dest))) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(event.request).then((m) => m || caches.match('/index.html')))
   );
 });

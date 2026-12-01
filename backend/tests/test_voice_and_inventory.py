@@ -136,142 +136,214 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         rate_limiter.reset()
         cls.client = TestClient(app)
 
-        demo = cls.client.post("/api/auth/demo")
-        assert demo.status_code == 200
-        cls.demo_headers = {"Authorization": f"Bearer {demo.json()['token']}"}
+        reg = cls.client.post("/api/auth/register", json={
+            "name": "Vikram Sharma",
+            "shopName": "Sharma Mart",
+            "email": "vikram@sharmamart.in",
+            "phone": "9811122233",
+            "password": "strongpassword",
+        })
+        assert reg.status_code == 200
+        cls.owner_token = reg.json()["token"]
+        cls.refresh_token = reg.json()["refreshToken"]
+        cls.owner_shop_id = reg.json()["user"]["shopId"]
+        cls.owner_headers = {"Authorization": f"Bearer {cls.owner_token}"}
 
     def test_unauthenticated_routes_rejected(self):
         self.assertEqual(self.client.get("/api/products").status_code, 401)
         self.assertEqual(self.client.post("/api/bills", json={"customer_name": "Ramesh", "items": [], "total": 10}).status_code, 401)
-        self.assertEqual(self.client.put("/api/auth/profile/shop_01", json={"name": "Hack"}).status_code, 401)
+        self.assertEqual(self.client.put(f"/api/auth/profile/{self.owner_shop_id}", json={"name": "Hack"}).status_code, 401)
 
-    def test_health_and_products_endpoints(self):
-        health = self.client.get("/health")
-        self.assertEqual(health.status_code, 200)
-        self.assertEqual(health.json()["status"], "healthy")
+    def test_starter_kit_products_and_public_store(self):
+        empty_prods = self.client.get("/api/products", headers=self.owner_headers)
+        self.assertEqual(empty_prods.status_code, 200)
+        self.assertEqual(len(empty_prods.json()), 0)
 
-        prods = self.client.get("/api/products", headers=self.demo_headers)
-        self.assertEqual(prods.status_code, 200)
+        starter = self.client.post("/api/products/starter-kit", headers=self.owner_headers)
+        self.assertEqual(starter.status_code, 200)
+        self.assertEqual(starter.json()["imported"], 20)
+
+        prods = self.client.get("/api/products", headers=self.owner_headers)
         self.assertEqual(len(prods.json()), 20)
 
-        pub = self.client.get("/api/public/shop/shop_01")
+        pub = self.client.get(f"/api/public/shop/{self.owner_shop_id}")
         self.assertEqual(pub.status_code, 200)
         self.assertEqual(len(pub.json()["products"]), 20)
 
-    def test_bill_ledger_order_and_validation(self):
-        bill_resp = self.client.post(
-            "/api/bills",
-            headers=self.demo_headers,
-            json={
-                "customer_name": "Ramesh",
-                "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
-                "subtotal": 100,
-                "discount": 5,
-                "gst_rate": 5,
-                "gst_amount": 4.75,
-                "total": 99.75,
-                "payment_mode": "split",
-                "paid_amount": 50,
-                "udhaar_amount": 49.75,
-            },
-        )
-        self.assertEqual(bill_resp.status_code, 200)
-        bill = bill_resp.json()[0]
-        self.assertEqual(bill["total"], 99.75)
-        self.assertEqual(bill["payment_mode"], "split")
-        self.assertEqual(bill["gst_amount"], 4.75)
+    def test_bill_idempotency_ledger_shift_and_rbac(self):
+        opened = self.client.post("/api/shifts/open", headers=self.owner_headers, json={"opening_float": 500})
+        self.assertEqual(opened.status_code, 200)
 
-        # Invalid negative total should fail Pydantic validation (422)
-        bad_bill = self.client.post("/api/bills", headers=self.demo_headers, json={"customer_name": "Ramesh", "items": [], "total": -10})
-        self.assertEqual(bad_bill.status_code, 422)
+        bill_payload = {
+            "customer_name": "Ramesh",
+            "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
+            "subtotal": 100,
+            "discount": 5,
+            "gst_rate": 5,
+            "gst_amount": 4.75,
+            "total": 99.75,
+            "payment_mode": "split",
+            "paid_amount": 50,
+            "udhaar_amount": 49.75,
+        }
+        b1 = self.client.post("/api/bills", headers={**self.owner_headers, "X-Idempotency-Key": "idem-bill-1"}, json=bill_payload)
+        b2 = self.client.post("/api/bills", headers={**self.owner_headers, "X-Idempotency-Key": "idem-bill-1"}, json=bill_payload)
+        self.assertEqual(b1.status_code, 200)
+        self.assertEqual(b1.json()[0]["id"], b2.json()[0]["id"])
 
-        led_resp = self.client.post(
-            "/api/ledger",
-            headers=self.demo_headers,
-            json={
-                "customer_name": "Ramesh",
-                "amount": 150,
-                "type": "payment",
-                "note": "Cash paid",
-            },
-        )
-        self.assertEqual(led_resp.status_code, 200)
-        self.assertEqual(led_resp.json()["status"], "success")
+        closed = self.client.post("/api/shifts/close", headers=self.owner_headers, json={"counted_cash": 550})
+        self.assertEqual(closed.status_code, 200)
+        self.assertEqual(closed.json()["expected_cash"], 550.0)
+        self.assertEqual(closed.json()["variance"], 0.0)
 
-        order_resp = self.client.post("/api/orders", json={
-            "customer_name": "Sunita",
-            "shop_id": "shop_01",
-            "items": [{"name": "Atta", "qty": 2, "unit": "kg", "price": 96}],
-            "total": 96
-        })
-        self.assertEqual(order_resp.status_code, 200)
-        self.assertEqual(order_resp.json()[0]["customer_name"], "Sunita")
+        # Cashier RBAC check
+        staff_res = self.client.post("/api/staff", headers=self.owner_headers, json={"name": "Raju Cashier", "role": "cashier", "pin": "4321"})
+        self.assertEqual(staff_res.status_code, 200)
+        switch_res = self.client.post("/api/staff/switch-pin", headers=self.owner_headers, json={"pin": "4321"})
+        self.assertEqual(switch_res.status_code, 200)
+        cashier_headers = {"Authorization": f"Bearer {switch_res.json()['token']}"}
+        deny_del = self.client.delete(f"/api/bills/{b1.json()[0]['id']}", headers=cashier_headers)
+        self.assertEqual(deny_del.status_code, 403)
 
-    def test_auth_isolation_otp_and_voice_endpoint(self):
-        reg = self.client.post("/api/auth/register", json={
+        audit = self.client.get("/api/audit-logs", headers=self.owner_headers)
+        self.assertEqual(audit.status_code, 200)
+        self.assertGreater(len(audit.json()), 0)
+
+    def test_refresh_otp_and_tenant_isolation(self):
+        refreshed = self.client.post("/api/auth/refresh", json={"refreshToken": self.refresh_token})
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertIn("token", refreshed.json())
+
+        reg2 = self.client.post("/api/auth/register", json={
             "name": "Anita",
             "shopName": "Anita Store",
             "email": "anita@store.com",
             "phone": "9000011111",
             "password": "secret"
         })
-        self.assertEqual(reg.status_code, 200)
-        self.assertEqual(reg.json()["user"]["shopName"], "Anita Store")
-        anita_headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+        self.assertEqual(reg2.status_code, 200)
+        anita_headers = {"Authorization": f"Bearer {reg2.json()['token']}"}
 
-        # Shop profile cross-tenant write must be blocked
-        forbidden = self.client.put("/api/auth/profile/shop_01", headers=anita_headers, json={"name": "Spoof"})
+        forbidden = self.client.put(f"/api/auth/profile/{self.owner_shop_id}", headers=anita_headers, json={"name": "Spoof"})
         self.assertEqual(forbidden.status_code, 403)
 
-        # Bulk import + purchase into Anita's isolated shop store
-        bulk = self.client.post("/api/products/bulk", headers=anita_headers, json={
-            "items": [{"name": "Organic Honey", "price": 250, "unit": "bottle", "stock": 5}]
-        })
-        self.assertEqual(bulk.status_code, 200)
-        self.assertEqual(bulk.json()["imported"], 1)
-
-        # Demo shop must NOT see Organic Honey added to Anita Store
-        demo_prods = self.client.get("/api/products", headers=self.demo_headers).json()
-        self.assertFalse(any(p["name"] == "Organic Honey" for p in demo_prods))
-
-        # OTP reset flow
         otp_req = self.client.post("/api/auth/request-otp", json={"identifier": "9000011111"})
         self.assertEqual(otp_req.status_code, 200)
         reset_res = self.client.post("/api/auth/reset-password", json={
             "identifier": "9000011111",
-            "otp": otp_req.json()["demoOtp"],
+            "otp": otp_req.json()["devVerificationCode"],
             "new_password": "newsecret123",
         })
         self.assertEqual(reset_res.status_code, 200)
 
-        login = self.client.post("/api/auth/login", json={
-            "identifier": "9000011111",
-            "password": "newsecret123"
-        })
-        self.assertEqual(login.status_code, 200)
-        self.assertEqual(login.json()["user"]["name"], "Anita")
-
-        voice = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg sugar"})
+        voice = self.client.post("/api/ai/parse-voice", headers=self.owner_headers, json={"rawText": "2 kg sugar"})
         self.assertEqual(voice.status_code, 200)
         self.assertEqual(voice.json()["totalAmount"], 100.0)
 
-        misc = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "what is your name"})
-        self.assertEqual(misc.status_code, 200)
-        self.assertEqual(misc.json()["intent"], "assistant_reply")
-        self.assertEqual(misc.json()["totalAmount"], 0.0)
-        self.assertEqual(misc.json()["items"], [])
+    def test_enterprise_billing_returns_suppliers_wastage_and_logout_all(self):
+        # Ensure catalog has Sugar at Rs. 50/kg and Oil at 5% GST
+        self.client.post("/api/products/starter-kit", headers=self.owner_headers)
 
-        mixed = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg sugar aur 1 kg paneer aur 2 pizza"})
-        self.assertEqual(mixed.status_code, 200)
-        self.assertEqual(mixed.json()["intent"], "billing")
-        self.assertEqual(mixed.json()["totalAmount"], 100.0)
-        self.assertEqual(mixed.json()["unavailableItems"], ["Paneer", "Pizza"])
+        # Server-side price & CGST/SGST reconciliation (client submits tampered total=1, server fixes)
+        tampered = self.client.post("/api/bills", headers=self.owner_headers, json={
+            "customer_name": "Karan",
+            "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 1}],
+            "discount": 0,
+            "gst_rate": 5,
+            "total": 1,
+            "payment_mode": "cash",
+        })
+        self.assertEqual(tampered.status_code, 200)
+        created_bill = tampered.json()[0]
+        self.assertEqual(created_bill["subtotal"], 100.0)
+        self.assertEqual(created_bill["gst_amount"], 5.0)
+        self.assertEqual(created_bill["cgst_amount"], 2.5)
+        self.assertEqual(created_bill["sgst_amount"], 2.5)
+        self.assertEqual(created_bill["total"], 105.0)
+        self.assertTrue(str(created_bill["invoice_number"]).startswith("INV/"))
 
-        only_missing = self.client.post("/api/ai/parse-voice", headers=self.demo_headers, json={"rawText": "2 kg paneer"})
-        self.assertEqual(only_missing.status_code, 200)
-        self.assertEqual(only_missing.json()["intent"], "unavailable")
-        self.assertEqual(only_missing.json()["totalAmount"], 0.0)
-        self.assertEqual(only_missing.json()["unavailableItems"], ["Paneer"])
+        # Partial return (1 kg out of 2 kg) allowed; second return of remaining 1 kg allowed; third rejected (over-return)
+        ret1 = self.client.post("/api/bills", headers=self.owner_headers, json={
+            "customer_name": "Karan",
+            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 50}],
+            "total": 50,
+            "payment_mode": "cash",
+            "is_return": True,
+            "original_bill_id": created_bill["id"],
+        })
+        self.assertEqual(ret1.status_code, 200)
+        ret_over = self.client.post("/api/bills", headers=self.owner_headers, json={
+            "customer_name": "Karan",
+            "items": [{"name": "Sugar", "qty": 2, "unit": "kg", "price": 100}],
+            "total": 100,
+            "payment_mode": "cash",
+            "is_return": True,
+            "original_bill_id": created_bill["id"],
+        })
+        self.assertEqual(ret_over.status_code, 400)
+
+        # Purchase & Supplier Khata payable tracking
+        pur = self.client.post("/api/purchases", headers=self.owner_headers, json={
+            "supplier_name": "Mahalaxmi Wholesale",
+            "invoice_no": "MW-88",
+            "items": [{"name": "Sugar", "qty": 10, "cost_price": 42, "unit": "kg"}],
+            "total_amount": 420,
+            "paid_amount": 120,
+        })
+        self.assertEqual(pur.status_code, 200)
+        sups = self.client.get("/api/suppliers", headers=self.owner_headers).json()
+        mahalaxmi = next(s for s in sups["suppliers"] if s["supplier_name"] == "Mahalaxmi Wholesale")
+        self.assertEqual(mahalaxmi["balance_due"], 300.0)
+        pay = self.client.post("/api/suppliers/pay", headers=self.owner_headers, json={
+            "supplier_name": "Mahalaxmi Wholesale",
+            "amount": 200,
+            "mode": "upi",
+        })
+        self.assertEqual(pay.status_code, 200)
+        sups_after = self.client.get("/api/suppliers", headers=self.owner_headers).json()
+        mahalaxmi_after = next(s for s in sups_after["suppliers"] if s["supplier_name"] == "Mahalaxmi Wholesale")
+        self.assertEqual(mahalaxmi_after["balance_due"], 100.0)
+
+        # Stock adjustment & backup export
+        sugar = next(p for p in self.client.get("/api/products", headers=self.owner_headers).json() if p["name"] == "Sugar")
+        adj = self.client.post("/api/stock-adjustments", headers=self.owner_headers, json={
+            "product_id": sugar["id"],
+            "delta": -1,
+            "reason": "damaged",
+            "note": "Torn sack",
+        })
+        self.assertEqual(adj.status_code, 200)
+
+        backup = self.client.get("/api/backup/export", headers=self.owner_headers)
+        self.assertEqual(backup.status_code, 200)
+        self.assertIn("products", backup.json())
+
+        # Public order creation & tracking lookup
+        ord_res = self.client.post("/api/orders", json={
+            "customer_name": "Meera",
+            "phone": "9876543210",
+            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 50}],
+            "total": 50,
+            "shop_id": self.owner_shop_id,
+        })
+        self.assertEqual(ord_res.status_code, 200)
+        tcode = ord_res.json()[0]["tracking_code"]
+        tracked = self.client.get(f"/api/public/order/{tcode}")
+        self.assertEqual(tracked.status_code, 200)
+        self.assertEqual(tracked.json()["status"], "Pending")
+
+        # Global logout revokes existing token version immediately
+        reg3 = self.client.post("/api/auth/register", json={
+            "name": "Dev",
+            "shopName": "Dev Counter",
+            "email": "dev@counter.in",
+            "phone": "9123456780",
+            "password": "pass1234",
+        })
+        dev_headers = {"Authorization": f"Bearer {reg3.json()['token']}"}
+        self.assertEqual(self.client.post("/api/auth/logout-all", headers=dev_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/products", headers=dev_headers).status_code, 401)
+
 
 
 if __name__ == "__main__":

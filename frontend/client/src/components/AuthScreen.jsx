@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import {
-  ShieldAlert, Moon, Sun, Mic, Receipt, BookOpen, WifiOff, CheckCircle2, ArrowRight, X
+  ShieldAlert, Moon, Sun, Mic, Receipt, BookOpen, WifiOff, CheckCircle2, ArrowRight, X, Eye, EyeOff, Globe
 } from 'lucide-react';
 import { BrandMark } from './PosVisuals';
+import { TRANSLATIONS } from '../data/translations';
 
 export default function AuthScreen({
   isDarkMode,
   setIsDarkMode,
+  currentLang = 'hi',
+  onChangeLang,
   authMode,
   setAuthMode,
   authError,
@@ -15,9 +18,10 @@ export default function AuthScreen({
   setLoginInput,
   signupInput,
   setSignupInput,
+  rememberMe,
+  setRememberMe,
   onLogin,
   onSignup,
-  onDemoLogin,
   onRequestOtp,
   onResetPassword
 }) {
@@ -26,6 +30,9 @@ export default function AuthScreen({
   const [otpInput, setOtpInput] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [otpSentInfo, setOtpSentInfo] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
+
+  const t = (TRANSLATIONS[currentLang] || TRANSLATIONS.en).auth || TRANSLATIONS.en.auth;
 
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
   const inputCls = isDarkMode
@@ -54,22 +61,39 @@ export default function AuthScreen({
   return (
     <div className={`min-h-screen ${isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} flex flex-col justify-between antialiased`}>
       {/* Public Top Navigation */}
-      <header className={`border-b px-6 py-4 ${isDarkMode ? 'border-slate-800 bg-slate-950/90' : 'border-slate-200 bg-white/90'} backdrop-blur-md`}>
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+      <header className={`border-b px-4 sm:px-6 py-3.5 ${isDarkMode ? 'border-slate-800 bg-slate-950/90' : 'border-slate-200 bg-white/90'} backdrop-blur-md`}>
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <BrandMark />
-            <div>
+            <div className="min-w-0">
               <span className="text-base font-extrabold tracking-tight block leading-none">Chhotu POS</span>
-              <span className="text-xs text-slate-500">Kirana Retail OS</span>
+              <span className="text-xs text-slate-500">Retail Billing &amp; Operations Platform</span>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'}`}>
+              <Globe className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+              <select
+                value={currentLang}
+                onChange={(e) => onChangeLang?.(e.target.value)}
+                aria-label="Select Language"
+                className={`text-xs font-bold bg-transparent focus:outline-none cursor-pointer ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}
+              >
+                <option value="hi">Hindi (HI)</option>
+                <option value="en">English (EN)</option>
+                <option value="mr">Marathi (MR)</option>
+                <option value="gu">Gujarati (GU)</option>
+                <option value="ta">Tamil (TA)</option>
+                <option value="Bhojpuri">Bhojpuri (BH)</option>
+                <option value="Maithili">Maithili (MA)</option>
+              </select>
+            </div>
             <button
               type="button"
-              onClick={onDemoLogin}
+              onClick={() => { setAuthMode('signup'); setAuthError(''); }}
               className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800"
             >
-              Try Demo Store
+              {t.createBtn}
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
@@ -85,24 +109,24 @@ export default function AuthScreen({
       </header>
 
       {/* Main Split Hero + Auth Card */}
-      <main className="max-w-6xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-        <div className="lg:col-span-7 space-y-6">
+      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 lg:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+        <div className="lg:col-span-7 space-y-5 order-2 lg:order-1">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-600/10 text-teal-700 dark:text-teal-400 text-xs font-bold">
-            Built for Indian Retail &amp; Kirana Counters
+            {t.badge}
           </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-            Voice-First Billing, GST Invoices &amp; Khata Ledger in One Counter App.
+          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+            {t.heroTitle}
           </h1>
           <p className="text-sm sm:text-base text-slate-500 max-w-xl leading-relaxed">
-            Speak bills in Hindi, Hinglish, Marathi, Gujarati, Tamil, or English. Track stock margins, collect via dynamic UPI QR or split cash + udhaar, and sync automatically offline.
+            {t.heroDesc}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
             {[
-              { icon: Mic, title: 'Multilingual Voice Register', desc: 'Parses quantities, prices, and unavailable items without dummy charges.' },
-              { icon: Receipt, title: 'GST Slabs, Split Pay & QR', desc: 'Cash, UPI QR, Udhaar credit, thermal receipts, and WhatsApp share.' },
-              { icon: BookOpen, title: 'Customer Khata & Purchases', desc: 'Overdue alerts, CSV catalog import, and wholesaler purchase stock-in.' },
-              { icon: WifiOff, title: 'Offline-Ready PWA Sync', desc: 'Keep billing when internet drops; queued writes sync when back online.' }
+              { icon: Mic, title: t.f1Title, desc: t.f1Desc },
+              { icon: Receipt, title: t.f2Title, desc: t.f2Desc },
+              { icon: BookOpen, title: t.f3Title, desc: t.f3Desc },
+              { icon: WifiOff, title: t.f4Title, desc: t.f4Desc }
             ].map((feat) => {
               const Icon = feat.icon;
               return (
@@ -118,15 +142,15 @@ export default function AuthScreen({
           </div>
         </div>
 
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 order-1 lg:order-2">
           <div className={`w-full max-w-md mx-auto ${cardBg} border rounded-2xl p-6 sm:p-7 shadow-lg shadow-slate-900/5 space-y-5`}>
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-extrabold tracking-tight">
-                  {authMode === 'login' ? 'Sign In to Store' : authMode === 'signup' ? 'Create Store Account' : 'Reset Password'}
+                  {authMode === 'login' ? t.loginHeading : authMode === 'signup' ? t.signupHeading : t.forgotHeading}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {authMode === 'forgot' ? 'Verify your phone or email with OTP' : 'Manage billing, inventory & khata'}
+                  {authMode === 'forgot' ? t.forgotSub : t.loginSub}
                 </p>
               </div>
               <BrandMark size="sm" />
@@ -139,14 +163,14 @@ export default function AuthScreen({
                   onClick={() => { setAuthMode('login'); setAuthError(''); }}
                   className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${authMode === 'login' ? activeTabCls : 'text-slate-500'}`}
                 >
-                  Login
+                  {t.loginTab}
                 </button>
                 <button
                   type="button"
                   onClick={() => { setAuthMode('signup'); setAuthError(''); }}
                   className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${authMode === 'signup' ? activeTabCls : 'text-slate-500'}`}
                 >
-                  Register
+                  {t.signupTab}
                 </button>
               </div>
             )}
@@ -162,7 +186,7 @@ export default function AuthScreen({
               <form onSubmit={handleOtpSubmit} className="space-y-3.5">
                 <input
                   type="text"
-                  placeholder="Registered Phone or Email"
+                  placeholder={t.identifierPh}
                   value={resetIdentifier}
                   onChange={(e) => setResetIdentifier(e.target.value)}
                   className={inputCls}
@@ -172,28 +196,44 @@ export default function AuthScreen({
                   <>
                     <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Demo OTP: <strong className="font-mono">{otpSentInfo.demoOtp}</strong></span>
+                      <span>
+                        {otpSentInfo.message}
+                        {otpSentInfo.devVerificationCode ? (
+                          <> (Code: <strong className="font-mono">{otpSentInfo.devVerificationCode}</strong>)</>
+                        ) : null}
+                      </span>
                     </div>
                     <input
                       type="text"
-                      placeholder="Enter 6-digit OTP"
+                      placeholder="Enter 6-digit verification code"
                       value={otpInput}
                       onChange={(e) => setOtpInput(e.target.value)}
                       className={inputCls}
                       required
                     />
-                    <input
-                      type="password"
-                      placeholder="New Password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      className={inputCls}
-                      required
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        minLength={4}
+                        placeholder="New Password (min 4 chars)"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className={`${inputCls} pr-10`}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </>
                 )}
                 <button type="submit" className="w-full bg-teal-700 hover:bg-teal-800 text-white py-3 rounded-xl font-bold text-sm">
-                  {otpSentInfo ? 'Verify & Update Password' : 'Send Verification OTP'}
+                  {otpSentInfo ? 'Verify & Update Password' : 'Send Verification Code'}
                 </button>
                 <button
                   type="button"
@@ -209,7 +249,7 @@ export default function AuthScreen({
                   <>
                     <input
                       type="text"
-                      placeholder="Shopkeeper Name"
+                      placeholder="Owner Full Name"
                       value={signupInput.name}
                       onChange={(e) => setSignupInput({ ...signupInput, name: e.target.value })}
                       className={inputCls}
@@ -217,7 +257,7 @@ export default function AuthScreen({
                     />
                     <input
                       type="text"
-                      placeholder="Shop Name"
+                      placeholder="Business / Store Name"
                       value={signupInput.shopName}
                       onChange={(e) => setSignupInput({ ...signupInput, shopName: e.target.value })}
                       className={inputCls}
@@ -233,7 +273,7 @@ export default function AuthScreen({
                       />
                       <input
                         type="text"
-                        placeholder="UPI ID (optional)"
+                        placeholder="Merchant UPI ID"
                         value={signupInput.upiId || ''}
                         onChange={(e) => setSignupInput({ ...signupInput, upiId: e.target.value })}
                         className={inputCls}
@@ -243,7 +283,7 @@ export default function AuthScreen({
                 )}
                 <input
                   type="text"
-                  placeholder={authMode === 'login' ? 'Phone or Email' : 'Phone Number'}
+                  placeholder={authMode === 'login' ? t.identifierPh : 'Mobile Number'}
                   value={authMode === 'login' ? loginInput.identifier : signupInput.phone}
                   onChange={(e) => authMode === 'login'
                     ? setLoginInput({ ...loginInput, identifier: e.target.value })
@@ -254,32 +294,56 @@ export default function AuthScreen({
                 {authMode === 'signup' && (
                   <input
                     type="email"
-                    placeholder="Email Address"
+                    placeholder="Business Email"
                     value={signupInput.email}
                     onChange={(e) => setSignupInput({ ...signupInput, email: e.target.value })}
                     className={inputCls}
                     required
                   />
                 )}
-                <input
-                  type="password"
-                  placeholder="Password"
-                  value={authMode === 'login' ? loginInput.password : signupInput.password}
-                  onChange={(e) => authMode === 'login'
-                    ? setLoginInput({ ...loginInput, password: e.target.value })
-                    : setSignupInput({ ...signupInput, password: e.target.value })}
-                  className={inputCls}
-                  required
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    minLength={4}
+                    placeholder={t.passwordPh}
+                    value={authMode === 'login' ? loginInput.password : signupInput.password}
+                    onChange={(e) => authMode === 'login'
+                      ? setLoginInput({ ...loginInput, password: e.target.value })
+                      : setSignupInput({ ...signupInput, password: e.target.value })}
+                    className={`${inputCls} pr-10`}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {authMode === 'signup' && (
+                  <p className="text-xs text-slate-500">{t.phoneHint}</p>
+                )}
 
                 {authMode === 'login' && (
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rememberMe)}
+                        onChange={(e) => setRememberMe?.(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>{t.rememberLabel}</span>
+                    </label>
                     <button
                       type="button"
                       onClick={() => { setAuthMode('forgot'); setAuthError(''); }}
-                      className="text-xs font-semibold text-teal-600 hover:underline"
+                      className="text-xs font-semibold text-teal-600 hover:underline shrink-0"
                     >
-                      Forgot password?
+                      {t.forgotBtn}
                     </button>
                   </div>
                 )}
@@ -288,18 +352,8 @@ export default function AuthScreen({
                   type="submit"
                   className="w-full bg-teal-700 hover:bg-teal-800 text-white py-3 rounded-xl font-bold text-sm transition-all"
                 >
-                  {authMode === 'login' ? 'Sign In' : 'Create Account'}
+                  {authMode === 'login' ? t.signInBtn : t.createBtn}
                 </button>
-
-                {authMode === 'login' && onDemoLogin && (
-                  <button
-                    type="button"
-                    onClick={onDemoLogin}
-                    className={`w-full py-2.5 rounded-xl font-semibold text-xs border transition-all ${isDarkMode ? 'border-slate-700 bg-slate-950 text-slate-200 hover:border-teal-500' : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-teal-600'}`}
-                  >
-                    Open Demo Store (9876543210)
-                  </button>
-                )}
               </form>
             )}
           </div>
@@ -308,7 +362,7 @@ export default function AuthScreen({
 
       <footer className={`border-t px-6 py-4 text-xs text-slate-500 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <span>Chhotu POS • Built for Neighbourhood Retailers</span>
+          <span>Chhotu POS • Retail Billing &amp; Khata Platform</span>
           <div className="flex items-center gap-4">
             <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:underline">Privacy Policy</button>
             <button type="button" onClick={() => setLegalDoc('terms')} className="hover:underline">Terms of Service</button>
@@ -325,8 +379,8 @@ export default function AuthScreen({
             </div>
             <p className="text-xs text-slate-500 leading-relaxed">
               {legalDoc === 'privacy'
-                ? 'Store catalogs, GST invoices, and customer Udhaar ledgers are strictly scoped to your authenticated Shop ID. Local browser offline storage stays on your device until synced over HTTPS.'
-                : 'Chhotu POS assists merchants with voice billing, inventory management, and Udhaar bookkeeping. Shopkeepers remain responsible for verifying tax slabs (GST/HSN), final invoice amounts, and statutory filings.'}
+                ? 'Store catalogs, GST invoices, and customer Udhaar ledgers are strictly scoped to your authenticated Shop ID. Local IndexedDB offline storage remains on your device until synced securely over HTTPS.'
+                : 'Chhotu POS provides invoicing, inventory control, shift drawer reconciliation, and Udhaar bookkeeping tools. Store owners remain responsible for verifying applicable GST/HSN rates and statutory tax filings.'}
             </p>
             <div className="flex justify-end">
               <button onClick={() => setLegalDoc(null)} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Close</button>

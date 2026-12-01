@@ -2,20 +2,20 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen,
   RefreshCw, X, AlertTriangle, Plus, Minus, RotateCcw,
-  TrendingUp, CheckCircle2, Loader2, Moon, Sun,
-  LogOut, FileText, Settings, Volume2, VolumeX, CloudOff, Play
+  TrendingUp, CheckCircle2, Loader2, Moon, Sun, Search,
+  LogOut, FileText, Settings, Volume2, VolumeX, CloudOff, Wallet, Users
 } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import {
-  DEFAULT_USER, deriveShopId, daysUntil, localDateStr,
-  getMockProducts, getMockCustomers, getMockLedger, getMockOrders,
-  loadStorage, saveStorage
+  deriveShopId, daysUntil, localDateStr, loadStorage, saveStorage
 } from './data/mockData';
+import { idbGet, idbSet } from './utils/indexedDb';
+import { apiFetchWithAuth, createIdempotencyKey } from './utils/apiClient';
 import { parseVoiceLocally } from './utils/voiceParser';
 import { getSyncQueue, enqueueSync, removeSyncByOpId, flushSyncQueue } from './utils/offlineSync';
 import {
   parseBillItems, exportBillPdf, exportAllBillsPdf, exportInventoryPdf,
-  exportDayEndPdf, exportBillsCsv, exportInventoryCsv, exportLedgerCsv,
+  exportDayEndPdf, exportBillsCsv, exportGstr1Csv, exportInventoryCsv, exportLedgerCsv,
   exportFullBackupJson, shareBillOnWhatsApp, shareUdhaarReminderOnWhatsApp,
   shareDayEndSummaryOnWhatsApp
 } from './utils/exportBill';
@@ -27,9 +27,11 @@ import UdhaarTab from './components/UdhaarTab';
 import ProfileTab from './components/ProfileTab';
 import CustomerOrderView from './components/CustomerOrderView';
 import ReceiptModal from './components/ReceiptModal';
+import CommandPaletteModal from './components/CommandPaletteModal';
+import OperationsModal from './components/OperationsModal';
 import { BrandMark, SalesAnalyticsChart, SkeletonCardGrid } from './components/PosVisuals';
 
-const SAMPLE_VOICE_CHIPS = [
+const VOICE_EXAMPLES = [
   "2 kg sugar",
   "20 ki chini aur 40 ka namak",
   "Ramesh ke 200 udhaar",
@@ -62,10 +64,42 @@ async function sha256Hex(text) {
 export default function App() {
   const [isDarkMode, setIsDarkMode] = useState(() => loadStorage('chhotu_pos_dark', false));
   const [isMuted, setIsMuted] = useState(() => loadStorage('chhotu_pos_muted', false));
-  const [registeredUsers, setRegisteredUsers] = useState(() => loadStorage('chhotu_pos_users', [DEFAULT_USER]));
-  const [currentUser, setCurrentUser] = useState(() => loadStorage('chhotu_pos_session', null));
-  const [authToken, setAuthToken] = useState(() => loadStorage('chhotu_pos_token', null));
-  const [isLoggedIn, setIsLoggedIn] = useState(() => Boolean(loadStorage('chhotu_pos_session', null)));
+  const [registeredUsers, setRegisteredUsers] = useState(() => loadStorage('chhotu_pos_users', []));
+  const [rememberMe, setRememberMe] = useState(() => {
+    try { return window.sessionStorage.getItem('chhotu_pos_remember') === '1'; } catch { return false; }
+  });
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      if (window.sessionStorage.getItem('chhotu_pos_remember') === '1') {
+        return JSON.parse(window.sessionStorage.getItem('chhotu_pos_session') || 'null');
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  const [authToken, setAuthToken] = useState(() => {
+    try {
+      if (window.sessionStorage.getItem('chhotu_pos_remember') === '1') {
+        return window.sessionStorage.getItem('chhotu_pos_token') || null;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  const [refreshToken, setRefreshToken] = useState(() => {
+    try {
+      if (window.sessionStorage.getItem('chhotu_pos_remember') === '1') {
+        return window.sessionStorage.getItem('chhotu_pos_refresh') || null;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  const [isLoggedIn, setIsLoggedIn] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('chhotu_pos_remember') === '1'
+        && Boolean(window.sessionStorage.getItem('chhotu_pos_session'));
+    } catch {
+      return false;
+    }
+  });
 
   const [authMode, setAuthMode] = useState('login');
   const [loginInput, setLoginInput] = useState({ identifier: '', password: '' });
@@ -90,7 +124,7 @@ export default function App() {
   const shopId = useMemo(() => urlOrderShopId || deriveShopId(currentUser), [urlOrderShopId, currentUser]);
   const storageKey = (name) => `chhotu_pos_${shopId}_${name}`;
 
-  // Store Data State
+  // Store Data State (IndexedDB-backed)
   const [loadingData, setLoadingData] = useState(false);
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -98,9 +132,19 @@ export default function App() {
   const [bills, setBills] = useState([]);
   const [orders, setOrders] = useState([]);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
-  // Cart, Discount, GST, Receipt & Udhaar Forms
+  // Operations State (Shifts, Staff, Audit, Suppliers, Command Bar)
+  const [shiftInfo, setShiftInfo] = useState({ active: null, history: [], movements: [] });
+  const [staffList, setStaffList] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [suppliersData, setSuppliersData] = useState({ suppliers: [], purchases: [], payments: [] });
+  const [opsModalMode, setOpsModalMode] = useState(null);
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  // Cart, Hold Bills, Discount, GST, Receipt & Udhaar Forms
   const [cart, setCart] = useState([]);
+  const [heldBills, setHeldBills] = useState([]);
   const [inventorySearch, setInventorySearch] = useState('');
   const [orderCustomer, setOrderCustomer] = useState('Cash Customer');
   const [paymentMode, setPaymentMode] = useState('cash');
@@ -128,61 +172,87 @@ export default function App() {
   const searchInputRef = useRef(null);
   const hydratedShopRef = useRef(null);
 
-  const authHeaders = (extra = {}) => (
-    authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : { ...extra }
-  );
+  const authOpts = {
+    token: authToken,
+    refreshToken,
+    onTokenRefreshed: (newTok) => setAuthToken(newTok)
+  };
 
   useEffect(() => { saveStorage('chhotu_pos_dark', isDarkMode); }, [isDarkMode]);
   useEffect(() => { saveStorage('chhotu_pos_muted', isMuted); }, [isMuted]);
   useEffect(() => { saveStorage('chhotu_pos_lang', currentLang); }, [currentLang]);
   useEffect(() => { saveStorage('chhotu_pos_users', registeredUsers); }, [registeredUsers]);
-  useEffect(() => { saveStorage('chhotu_pos_token', authToken); }, [authToken]);
   useEffect(() => {
-    saveStorage('chhotu_pos_session', isLoggedIn ? currentUser : null);
-  }, [isLoggedIn, currentUser]);
+    try {
+      window.localStorage.removeItem('chhotu_pos_session');
+      window.localStorage.removeItem('chhotu_pos_token');
+      window.sessionStorage.setItem('chhotu_pos_remember', rememberMe ? '1' : '0');
+      if (rememberMe && isLoggedIn && currentUser) {
+        window.sessionStorage.setItem('chhotu_pos_session', JSON.stringify(currentUser));
+        if (authToken) window.sessionStorage.setItem('chhotu_pos_token', authToken);
+        if (refreshToken) window.sessionStorage.setItem('chhotu_pos_refresh', refreshToken);
+      } else if (!rememberMe || !isLoggedIn) {
+        window.sessionStorage.removeItem('chhotu_pos_session');
+        window.sessionStorage.removeItem('chhotu_pos_token');
+        window.sessionStorage.removeItem('chhotu_pos_refresh');
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, [rememberMe, isLoggedIn, currentUser, authToken, refreshToken]);
 
   useEffect(() => {
     if (!isLoggedIn && !urlOrderShopId) return;
+    let active = true;
     hydratedShopRef.current = null;
-    const isDemo = shopId === 'shop_01';
 
-    setProducts(loadStorage(storageKey('products'), isDemo ? getMockProducts() : []));
-    setCustomers(loadStorage(storageKey('customers'), isDemo ? getMockCustomers() : []));
-    setLedger(loadStorage(storageKey('ledger'), isDemo ? getMockLedger() : []));
-    setBills(loadStorage(storageKey('bills'), []));
-    setOrders(loadStorage(storageKey('orders'), isDemo ? getMockOrders() : []));
-    setPendingSyncCount(getSyncQueue(shopId).length);
-    hydratedShopRef.current = shopId;
+    (async () => {
+      const [p, c, l, b, o] = await Promise.all([
+        idbGet(storageKey('products'), []),
+        idbGet(storageKey('customers'), []),
+        idbGet(storageKey('ledger'), []),
+        idbGet(storageKey('bills'), []),
+        idbGet(storageKey('orders'), [])
+      ]);
+      if (!active) return;
+      setProducts(Array.isArray(p) ? p : []);
+      setCustomers(Array.isArray(c) ? c : []);
+      setLedger(Array.isArray(l) ? l : []);
+      setBills(Array.isArray(b) ? b : []);
+      setOrders(Array.isArray(o) ? o : []);
+      setPendingSyncCount(getSyncQueue(shopId).length);
+      hydratedShopRef.current = shopId;
 
-    if (isLoggedIn) {
-      flushSyncQueue(shopId, authToken)
-        .then(({ remaining }) => {
-          setPendingSyncCount(remaining.length);
-          return fetchAllData(isDemo);
-        })
-        .catch(() => fetchAllData(isDemo));
-    }
-  }, [shopId, isLoggedIn, authToken]);
+      if (isLoggedIn) {
+        const { remaining } = await flushSyncQueue(shopId, authToken).catch(() => ({ remaining: getSyncQueue(shopId) }));
+        if (!active) return;
+        setPendingSyncCount(remaining.length);
+        fetchAllData();
+      }
+    })();
+
+    return () => { active = false; };
+  }, [shopId, isLoggedIn]);
 
   useEffect(() => {
     if (hydratedShopRef.current !== shopId) return;
-    saveStorage(storageKey('products'), products);
+    idbSet(storageKey('products'), products);
   }, [products, shopId]);
   useEffect(() => {
     if (hydratedShopRef.current !== shopId) return;
-    saveStorage(storageKey('customers'), customers);
+    idbSet(storageKey('customers'), customers);
   }, [customers, shopId]);
   useEffect(() => {
     if (hydratedShopRef.current !== shopId) return;
-    saveStorage(storageKey('ledger'), ledger);
+    idbSet(storageKey('ledger'), ledger);
   }, [ledger, shopId]);
   useEffect(() => {
     if (hydratedShopRef.current !== shopId) return;
-    saveStorage(storageKey('bills'), bills);
+    idbSet(storageKey('bills'), bills);
   }, [bills, shopId]);
   useEffect(() => {
     if (hydratedShopRef.current !== shopId) return;
-    saveStorage(storageKey('orders'), orders);
+    idbSet(storageKey('orders'), orders);
   }, [orders, shopId]);
 
   useEffect(() => {
@@ -191,7 +261,7 @@ export default function App() {
       setPendingSyncCount(remaining.length);
       if (flushed > 0) {
         notifySuccess(`Synced ${flushed} offline change(s) to server.`);
-        fetchAllData(shopId === 'shop_01');
+        fetchAllData();
       }
     };
     window.addEventListener('online', onOnline);
@@ -201,16 +271,21 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (!isLoggedIn || customerOrderPreview) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen(prev => !prev);
+        return;
+      }
       const tag = e.target?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if (e.key === '/' && !typing) {
+      if (e.key === '/' && !typing && !commandOpen) {
         e.preventDefault();
         setActiveTab('billing');
         setTimeout(() => searchInputRef.current?.focus(), 60);
-      } else if (e.code === 'Space' && !typing && activeTab === 'home' && !previewBill) {
+      } else if (e.code === 'Space' && !typing && activeTab === 'home' && !previewBill && !commandOpen && !opsModalMode) {
         e.preventDefault();
         startListening();
-      } else if (e.key === 'Enter' && !typing && confirmationPending) {
+      } else if (e.key === 'Enter' && !typing && confirmationPending && !commandOpen) {
         e.preventDefault();
         handleConfirmHaan();
       }
@@ -219,22 +294,27 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const fetchAllData = async (allowMockFallback = true) => {
+  const fetchAllData = async () => {
     setLoadingData(true);
     try {
-      const headers = authHeaders();
-      const [pRes, cRes, lRes, bRes, oRes] = await Promise.all([
-        fetch('/api/products', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        fetch('/api/customers', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        fetch('/api/ledger', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        fetch('/api/bills', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        fetch('/api/orders', { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      const [pRes, cRes, lRes, bRes, oRes, sRes, stRes, aRes] = await Promise.all([
+        apiFetchWithAuth('/api/products', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/customers', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/ledger', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/bills', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/orders', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/shifts/current', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/staff', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetchWithAuth('/api/audit-logs', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null)
       ]);
-      if (Array.isArray(pRes) && (pRes.length > 0 || !allowMockFallback)) setProducts(pRes);
-      if (Array.isArray(cRes) && (cRes.length > 0 || !allowMockFallback)) setCustomers(cRes);
+      if (Array.isArray(pRes)) setProducts(pRes);
+      if (Array.isArray(cRes)) setCustomers(cRes);
       if (Array.isArray(lRes)) setLedger(lRes);
       if (Array.isArray(bRes)) setBills(bRes.map(b => ({ ...b, items: parseBillItems(b.items) })));
       if (Array.isArray(oRes)) setOrders(oRes);
+      if (sRes) setShiftInfo(sRes);
+      if (Array.isArray(stRes)) setStaffList(stRes);
+      if (Array.isArray(aRes)) setAuditLogs(aRes);
     } catch (e) {
       console.error(e);
     } finally {
@@ -243,17 +323,27 @@ export default function App() {
   };
 
   const apiWriteOrQueue = async (url, method, body, { allowQueue = true } = {}) => {
+    const idempotencyKey = method === 'POST' ? createIdempotencyKey() : null;
     try {
-      const res = await fetch(url, {
-        method,
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: body ? JSON.stringify(body) : undefined
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const headers = { 'Content-Type': 'application/json' };
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      const res = await apiFetchWithAuth(
+        url,
+        { method, headers, body: body ? JSON.stringify(body) : undefined },
+        authOpts
+      );
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          const err = await res.json().catch(() => ({}));
+          if (err?.detail) setErrorMsg(err.detail);
+          return { data: null, opId: null, blocked: true };
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       return { data: await res.json(), opId: null };
     } catch {
       if (!allowQueue) return { data: null, opId: null };
-      const nextQueue = enqueueSync(shopId, { url, method, body });
+      const nextQueue = enqueueSync(shopId, { url, method, body, idempotencyKey });
       const opId = nextQueue[nextQueue.length - 1]?.opId || null;
       setPendingSyncCount(nextQueue.length);
       return { data: null, opId };
@@ -345,8 +435,8 @@ export default function App() {
       list.push({
         id: 'healthy',
         type: 'trend',
-        title: 'Inventory Levels Healthy',
-        desc: `All ${products.length} SKUs are well stocked.`
+        title: 'Store Operations Ready',
+        desc: products.length > 0 ? `All ${products.length} SKUs are well stocked.` : 'Load your catalog or add items to begin billing.'
       });
     }
     return list;
@@ -406,28 +496,6 @@ export default function App() {
     notifySuccess(`Language switched to ${lang}`);
   };
 
-  const handleRunDemo = () => {
-    const promptText = "20 ki chini aur 40 ka namak";
-    speak("डिमोनस्ट्रेशन शुरू हो रहा है। 20 की चीनी और 40 का नमक।");
-    setTranscript(promptText);
-    processVoiceInput(promptText);
-  };
-
-  const handleResetDemo = () => {
-    saveUndoSnapshot('Reset Demo');
-    setProducts(getMockProducts());
-    setCustomers(getMockCustomers());
-    setLedger(getMockLedger());
-    setBills([]);
-    setOrders(getMockOrders());
-    setCart([]);
-    setConfirmationPending(null);
-    setTranscript('');
-    setInterimTranscript('');
-    notifySuccess('Demo store reset to clean 20-item catalog.');
-    speak("डेटा रीसेट हो गया है।");
-  };
-
   const startMediaRecorderFallback = async () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setManualInputOpen(true);
@@ -451,11 +519,7 @@ export default function App() {
           fd.append('file', audioBlob, 'voice.webm');
           fd.append('language', LANG_BCP47[currentLang] || 'hi-IN');
           fd.append('shop_id', shopId);
-          const res = await fetch('/api/ai/parse-audio', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: fd
-          });
+          const res = await apiFetchWithAuth('/api/ai/parse-audio', { method: 'POST', body: fd }, authOpts);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           let aiResult = await res.json();
           if (aiResult.cleanedText) setTranscript(aiResult.cleanedText);
@@ -593,16 +657,20 @@ export default function App() {
     setAiProcessing(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/ai/parse-voice', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          rawText,
-          language: LANG_BCP47[currentLang] || 'hi-IN',
-          catalog: products,
-          shopId
-        })
-      });
+      const res = await apiFetchWithAuth(
+        '/api/ai/parse-voice',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            rawText,
+            language: LANG_BCP47[currentLang] || 'hi-IN',
+            catalog: products,
+            shopId
+          })
+        },
+        authOpts
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let aiResult = await res.json();
       if (handleImmediateVoiceIntent(aiResult)) return;
@@ -637,21 +705,31 @@ export default function App() {
         return { ...p, stock: Math.max(0, Number((Number(p.stock) + sign * Number(bought.qty || 1)).toFixed(2))) };
       }));
     }
-    setBills(prev => [{
+    const createdBill = {
       id: extras.id || Date.now(),
       customer_name: customerName || 'Cash Customer',
       items: orderItems,
+      invoice_number: extras.invoice_number || undefined,
       subtotal: extras.subtotal ?? totalAmount,
       discount: extras.discount ?? 0,
       gst_rate: extras.gstRate ?? 0,
       gst_amount: extras.gstAmount ?? 0,
+      cgst_amount: extras.cgst_amount ?? 0,
+      sgst_amount: extras.sgst_amount ?? 0,
+      igst_amount: extras.igst_amount ?? 0,
       payment_mode: extras.paymentMode || 'cash',
       paid_amount: extras.paidAmount ?? (extras.paymentMode === 'udhaar' ? 0 : totalAmount),
       udhaar_amount: extras.udhaarAmount ?? (extras.paymentMode === 'udhaar' ? totalAmount : 0),
+      tendered_amount: extras.tenderedAmount ?? null,
+      change_returned: extras.changeReturned ?? 0,
       is_return: Boolean(extras.is_return),
+      original_bill_id: extras.original_bill_id ?? null,
+      cashier_name: currentUser?.name || '',
       total: totalAmount,
       date: new Date().toISOString()
-    }, ...prev]);
+    };
+    setBills(prev => [createdBill, ...prev]);
+    return createdBill;
   };
 
   const applyUdhaarLocally = (customerName, amount, type, note, entryId, customerId = null) => {
@@ -688,12 +766,12 @@ export default function App() {
 
   const recordUdhaarTransaction = async ({ customerId = null, customerName, amount, type, note, orderItems = [], skipBillCreation = false }) => {
     const numericAmt = Number(amount);
-    if (!customerName?.trim() || Number.isNaN(numericAmt) || numericAmt <= 0) return;
+    if (!customerName?.trim() || Number.isNaN(numericAmt) || numericAmt <= 0) return null;
     const cleanName = customerName.trim();
     const realItems = orderItems.filter(it => it.unit !== 'entry' && it.unit !== 'payment');
     const opIds = [];
 
-    let createdBillId = null;
+    let createdBillObj = null;
     if (type === 'credit' && realItems.length > 0 && !skipBillCreation) {
       const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
         shop_id: shopId,
@@ -706,8 +784,8 @@ export default function App() {
         udhaar_amount: numericAmt
       });
       if (billRes.opId) opIds.push(billRes.opId);
-      createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
-      applyOrderLocally(cleanName, realItems, numericAmt, { id: createdBillId, paymentMode: 'udhaar', paidAmount: 0, udhaarAmount: numericAmt });
+      const createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+      createdBillObj = applyOrderLocally(cleanName, realItems, numericAmt, { id: createdBillId, paymentMode: 'udhaar', paidAmount: 0, udhaarAmount: numericAmt });
     }
 
     const ledgerRes = await apiWriteOrQueue('/api/ledger', 'POST', {
@@ -732,6 +810,22 @@ export default function App() {
     applyUdhaarLocally(cleanName, numericAmt, type, note, resolvedId, resolvedCustId);
     notifySuccess(`${type === 'credit' ? 'Added ₹' + numericAmt + ' Udhaar to' : 'Received ₹' + numericAmt + ' from'} ${cleanName}`);
     speak(`${cleanName} के खाते में ₹${numericAmt} ${type === 'credit' ? 'उधार जोड़ा गया' : 'जमा किया गया'}।`);
+    return createdBillObj;
+  };
+
+  const handleQuickAddCustomer = (name, phone = '') => {
+    const clean = (name || '').trim();
+    if (!clean) return null;
+    const existing = customers.find(c => c.name.toLowerCase() === clean.toLowerCase());
+    if (existing) {
+      setOrderCustomer(existing.name);
+      return existing;
+    }
+    const created = { id: Date.now(), name: clean, phone: phone.trim() || 'N/A', balance: 0 };
+    setCustomers(prev => [created, ...prev]);
+    setOrderCustomer(created.name);
+    notifySuccess(`Added customer ${created.name}`);
+    return created;
   };
 
   const handleUpdateCustomerPhone = async (customerId, phone) => {
@@ -740,6 +834,15 @@ export default function App() {
       await apiWriteOrQueue(`/api/customers/${customerId}`, 'PUT', { phone });
     }
     notifySuccess('Customer WhatsApp number saved.');
+  };
+
+  const handleUpdateCustomerDetails = async (customerId, updates) => {
+    setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, ...updates } : c));
+    if (customerId < 1000000000000) {
+      const res = await apiWriteOrQueue(`/api/customers/${customerId}`, 'PUT', updates);
+      if (res.blocked) return;
+    }
+    notifySuccess('Customer details & credit settings saved.');
   };
 
   const addToCart = (product) => {
@@ -767,6 +870,30 @@ export default function App() {
 
   const removeFromCart = (productId) => setCart(prev => prev.filter(item => item.id !== productId));
 
+  const handleHoldCurrentBill = () => {
+    if (cart.length === 0) return;
+    setHeldBills(prev => [...prev, { id: Date.now(), cart: [...cart], orderCustomer }]);
+    setCart([]);
+    setOrderCustomer('Cash Customer');
+    notifySuccess('Bill parked on Hold. Serve next customer.');
+  };
+
+  const handleResumeHeldBill = (holdId) => {
+    const target = heldBills.find(h => h.id === holdId);
+    if (!target) return;
+    if (cart.length > 0) {
+      setHeldBills(prev => [
+        ...prev.filter(h => h.id !== holdId),
+        { id: Date.now(), cart: [...cart], orderCustomer }
+      ]);
+    } else {
+      setHeldBills(prev => prev.filter(h => h.id !== holdId));
+    }
+    setCart(target.cart);
+    setOrderCustomer(target.orderCustomer || 'Cash Customer');
+    notifySuccess('Resumed parked bill.');
+  };
+
   const handlePlaceCartOrder = async (totals) => {
     if (cart.length === 0 || placingOrder) return;
     setPlacingOrder(true);
@@ -789,7 +916,7 @@ export default function App() {
 
     const selectedCustObj = customers.find(c => c.name === orderCustomer);
     const customerName = (mode === 'udhaar' || mode === 'split') && orderCustomer === 'Cash Customer'
-      ? (customers[0]?.name || 'Ramesh')
+      ? (customers[0]?.name || 'Credit Customer')
       : (orderCustomer || 'Cash Customer');
 
     const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
@@ -804,9 +931,17 @@ export default function App() {
       payment_mode: mode,
       paid_amount: paidAmount,
       udhaar_amount: udhaarAmount,
+      tendered_amount: totals?.tenderedAmount ?? null,
+      change_returned: totals?.changeReturned ?? 0,
+      cashier_name: currentUser?.name || '',
       total: totalAmount
     });
-    const createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
+      const createdRow = Array.isArray(billRes.data) ? billRes.data[0] : billRes.data;
+      const createdBillId = createdRow?.id;
+      if (billRes.blocked) {
+        setPlacingOrder(false);
+        return;
+      }
 
     saveUndoSnapshot(
       `Bill ₹${totalAmount} (${orderItems.length} items)`,
@@ -814,9 +949,13 @@ export default function App() {
       [billRes.opId]
     );
 
-    applyOrderLocally(customerName, orderItems, totalAmount, {
+    const createdBillObj = applyOrderLocally(customerName, orderItems, createdRow?.total ?? totalAmount, {
       ...totals,
       id: createdBillId,
+      invoice_number: createdRow?.invoice_number,
+      cgst_amount: createdRow?.cgst_amount,
+      sgst_amount: createdRow?.sgst_amount,
+      igst_amount: createdRow?.igst_amount,
       paymentMode: mode,
       paidAmount,
       udhaarAmount
@@ -837,6 +976,7 @@ export default function App() {
       speak(`${orderItems.length} आइटम का ₹${totalAmount} का बिल बन गया है।`);
     }
 
+    setPreviewBill(createdBillObj);
     setCart([]);
     setDiscountInput('');
     setSplitCashAmount('');
@@ -846,24 +986,43 @@ export default function App() {
     setPlacingOrder(false);
   };
 
-  const handleReturnBill = async (origBill) => {
-    const items = parseBillItems(origBill.items);
+  const handleReturnBill = async (origBill, selectedItems = null) => {
+    const items = selectedItems && selectedItems.length > 0 ? selectedItems : parseBillItems(origBill.items);
     if (items.length === 0) return;
+    const returnTotal = Number(items.reduce((s, it) => s + Number(it.price || 0), 0).toFixed(2));
     const res = await apiWriteOrQueue('/api/bills', 'POST', {
       shop_id: shopId,
       customer_name: origBill.customer_name || 'Cash Customer',
+      customer_id: origBill.customer_id || null,
       items,
-      total: Number(origBill.total || 0),
+      total: returnTotal,
       payment_mode: origBill.payment_mode || 'cash',
-      is_return: true
-    });
-    const createdId = Array.isArray(res.data) ? res.data[0]?.id : res.data?.id;
-    applyOrderLocally(origBill.customer_name, items, Number(origBill.total || 0), {
-      id: createdId,
       is_return: true,
+      original_bill_id: origBill.id
+    });
+    if (res.blocked) return;
+    const createdRow = Array.isArray(res.data) ? res.data[0] : res.data;
+    applyOrderLocally(origBill.customer_name, items, returnTotal, {
+      id: createdRow?.id,
+      invoice_number: createdRow?.invoice_number,
+      is_return: true,
+      original_bill_id: origBill.id,
       paymentMode: origBill.payment_mode || 'cash'
     });
-    notifySuccess(`Recorded Credit Note / Return for Bill #${origBill.id}`);
+    if (origBill.payment_mode === 'udhaar' || origBill.payment_mode === 'split') {
+      const creditBack = origBill.payment_mode === 'udhaar' ? returnTotal : Math.min(returnTotal, Number(origBill.udhaar_amount || 0));
+      if (creditBack > 0 && origBill.customer_name) {
+        await recordUdhaarTransaction({
+          customerId: origBill.customer_id || null,
+          customerName: origBill.customer_name,
+          amount: creditBack,
+          type: 'payment',
+          note: `Credit Note Return for ${origBill.invoice_number || `Bill #${origBill.id}`}`,
+          skipBillCreation: true
+        });
+      }
+    }
+    notifySuccess(`Recorded Credit Note / Return (₹${returnTotal}) for Bill #${origBill.id}`);
   };
 
   const handleRestockProduct = async (product, qtyToAdd) => {
@@ -900,8 +1059,17 @@ export default function App() {
     notifySuccess(`Added ${newProd.name} to inventory.`);
   };
 
+  const handleInstallStarterKit = async () => {
+    const res = await apiWriteOrQueue('/api/products/starter-kit', 'POST', {});
+    if (res.data?.products) {
+      setProducts(res.data.products);
+      notifySuccess(`Loaded ${res.data.products.length} starter SKUs into your catalog.`);
+    }
+  };
+
   const handleBulkImportProducts = async (items) => {
     const res = await apiWriteOrQueue('/api/products/bulk', 'POST', { items });
+    if (res.blocked) return;
     const importedList = res.data?.products || items.map((it, idx) => ({ ...it, id: Date.now() + idx }));
     setProducts(prev => [...importedList, ...prev]);
     notifySuccess(`Imported ${importedList.length} product(s) into catalog.`);
@@ -909,6 +1077,7 @@ export default function App() {
 
   const handleRecordPurchase = async (purchasePayload) => {
     const res = await apiWriteOrQueue('/api/purchases', 'POST', purchasePayload);
+    if (res.blocked) return;
     setProducts(prev => prev.map(p => {
       const hit = purchasePayload.items.find(it => it.name.toLowerCase() === p.name.toLowerCase());
       if (!hit) return p;
@@ -920,6 +1089,83 @@ export default function App() {
     }));
     saveUndoSnapshot(`Purchase from ${purchasePayload.supplier_name}`, null, [res.opId]);
     notifySuccess(`Stock-In recorded from ${purchasePayload.supplier_name}.`);
+  };
+
+  const handleRefreshSuppliers = async () => {
+    try {
+      const res = await apiFetchWithAuth('/api/suppliers', {}, authOpts);
+      if (res.ok) setSuppliersData(await res.json());
+    } catch {
+      // Ignore offline fetch
+    }
+  };
+
+  const handlePaySupplier = async (payload) => {
+    const res = await apiWriteOrQueue('/api/suppliers/pay', 'POST', payload, { allowQueue: false });
+    if (res.blocked) return;
+    notifySuccess(`Recorded ₹${payload.amount} payment to ${payload.supplier_name}.`);
+    await handleRefreshSuppliers();
+  };
+
+  const handleAdjustStock = async (payload) => {
+    const res = await apiWriteOrQueue('/api/stock-adjustments', 'POST', payload, { allowQueue: false });
+    if (res.blocked) return;
+    setProducts(prev => prev.map(p => (
+      p.id === payload.product_id
+        ? { ...p, stock: res.data?.new_stock ?? Math.max(0, Number((Number(p.stock) + Number(payload.delta)).toFixed(3))) }
+        : p
+    )));
+    notifySuccess(`Adjusted stock (${payload.delta > 0 ? `+${payload.delta}` : payload.delta} • ${payload.reason}).`);
+  };
+
+  const handleRecordCashMovement = async (payload) => {
+    const res = await apiWriteOrQueue('/api/shifts/movements', 'POST', payload, { allowQueue: false });
+    if (res.data) {
+      const delta = payload.movement_type === 'cash_in' ? Number(payload.amount) : -Number(payload.amount);
+      setShiftInfo(prev => ({
+        ...prev,
+        active: prev.active
+          ? { ...prev.active, expected_cash: Number((Number(prev.active.expected_cash || 0) + delta).toFixed(2)) }
+          : null,
+        movements: [res.data, ...(prev.movements || [])]
+      }));
+      notifySuccess(`Logged petty cash movement (₹${payload.amount})`);
+    }
+  };
+
+  const handleOpenShift = async (payload) => {
+    const res = await apiWriteOrQueue('/api/shifts/open', 'POST', payload, { allowQueue: false });
+    if (res.data) {
+      setShiftInfo(prev => ({ ...prev, active: res.data }));
+      notifySuccess(`Cash drawer opened with ₹${res.data.opening_float}`);
+    }
+  };
+
+  const handleCloseShift = async (payload) => {
+    const res = await apiWriteOrQueue('/api/shifts/close', 'POST', payload, { allowQueue: false });
+    if (res.data) {
+      setShiftInfo(prev => ({ ...prev, active: null, history: [res.data, ...(prev.history || [])] }));
+      notifySuccess(`Shift closed • Variance ₹${res.data.variance}`);
+      setOpsModalMode(null);
+    }
+  };
+
+  const handleAddStaff = async (payload) => {
+    const res = await apiWriteOrQueue('/api/staff', 'POST', payload, { allowQueue: false });
+    if (res.data) {
+      setStaffList(prev => [...prev, res.data]);
+      notifySuccess(`Added ${res.data.name} (${res.data.role})`);
+    }
+  };
+
+  const handleSwitchPin = async (pin) => {
+    const res = await apiWriteOrQueue('/api/staff/switch-pin', 'POST', { pin }, { allowQueue: false });
+    if (res.data?.token && res.data?.staff) {
+      setAuthToken(res.data.token);
+      setCurrentUser(prev => ({ ...prev, name: res.data.staff.name, role: res.data.staff.role }));
+      notifySuccess(`Counter switched to ${res.data.staff.name} (${res.data.staff.role})`);
+      setOpsModalMode(null);
+    }
   };
 
   const handleCompletePendingOrder = async (order) => {
@@ -952,19 +1198,21 @@ export default function App() {
   const handleCustomerSelfOrder = async (orderPayload) => {
     const resp = await apiWriteOrQueue('/api/orders', 'POST', orderPayload);
     const created = Array.isArray(resp.data) ? resp.data[0] : resp.data;
-    setOrders(prev => [
-      {
-        id: created?.id || Date.now(),
-        customer_name: orderPayload.customer_name,
-        phone: orderPayload.phone,
-        items: orderPayload.items,
-        total: orderPayload.total,
-        status: 'Pending',
-        created_at: new Date().toISOString()
-      },
-      ...prev
-    ]);
+    const orderObj = {
+      id: created?.id || Date.now(),
+      tracking_code: created?.tracking_code || `ORD-${Date.now().toString().slice(-4)}`,
+      customer_name: orderPayload.customer_name,
+      phone: orderPayload.phone,
+      delivery_address: orderPayload.delivery_address || '',
+      delivery_slot: orderPayload.delivery_slot || '',
+      items: orderPayload.items,
+      total: orderPayload.total,
+      status: 'Pending',
+      created_at: new Date().toISOString()
+    };
+    setOrders(prev => [orderObj, ...prev]);
     notifySuccess(`New storefront order received from ${orderPayload.customer_name}!`);
+    return orderObj;
   };
 
   const adjustPendingItemQty = (index, delta) => {
@@ -986,15 +1234,26 @@ export default function App() {
   const handleConfirmHaan = async () => {
     if (!confirmationPending) return;
     const { intent, items, total, customerName, totalAmount, rawText } = confirmationPending;
+    const voicePayMode = confirmationPending.paymentMode || 'cash';
     const finalTotal = Number(total || totalAmount || 0);
     try {
-      if (intent === 'billing') {
+      if (intent === 'billing' && voicePayMode === 'udhaar') {
+        const custTarget = (!customerName || customerName === 'Cash Customer') ? (customers[0]?.name || 'Credit Customer') : customerName;
+        const createdBillObj = await recordUdhaarTransaction({
+          customerName: custTarget,
+          amount: finalTotal,
+          type: 'credit',
+          note: rawText || 'Voice Udhaar Bill',
+          orderItems: items || []
+        });
+        if (createdBillObj) setPreviewBill(createdBillObj);
+      } else if (intent === 'billing') {
         const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
           shop_id: shopId,
           customer_name: customerName,
           items,
           total: finalTotal,
-          payment_mode: 'cash'
+          payment_mode: voicePayMode
         });
         const createdId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
         saveUndoSnapshot(
@@ -1002,17 +1261,19 @@ export default function App() {
           createdId ? { method: 'DELETE', url: `/api/bills/${createdId}` } : null,
           [billRes.opId]
         );
-        applyOrderLocally(customerName, items || [], finalTotal, { id: createdId });
+        const createdBillObj = applyOrderLocally(customerName, items || [], finalTotal, { id: createdId, paymentMode: voicePayMode });
+        setPreviewBill(createdBillObj);
         notifySuccess(`Bill of ₹${finalTotal} generated.`);
         speak(`₹${finalTotal} का बिल बन गया है।`);
       } else if (intent === 'udhaar_add') {
-        await recordUdhaarTransaction({
+        const createdBillObj = await recordUdhaarTransaction({
           customerName,
           amount: finalTotal,
           type: 'credit',
           note: rawText || 'Voice Udhaar',
           orderItems: items || []
         });
+        if (createdBillObj) setPreviewBill(createdBillObj);
       } else if (intent === 'udhaar_repayment') {
         await recordUdhaarTransaction({
           customerName,
@@ -1085,6 +1346,7 @@ export default function App() {
         setRegisteredUsers(prev => [...prev, user]);
         setCurrentUser(user);
         setAuthToken(data.token || null);
+        setRefreshToken(data.refreshToken || null);
         setIsLoggedIn(true);
         notifySuccess(`Welcome, ${user.name}!`);
         return;
@@ -1104,6 +1366,7 @@ export default function App() {
       email: signupInput.email.trim().toLowerCase(),
       phone: signupInput.phone.trim(),
       passwordHash: pwHash,
+      role: 'owner',
       gstin: signupInput.gstin || '',
       upiId: signupInput.upiId || `${signupInput.phone}@upi`,
       address: '',
@@ -1112,6 +1375,7 @@ export default function App() {
     setRegisteredUsers(prev => [...prev, newUser]);
     setCurrentUser(newUser);
     setAuthToken(null);
+    setRefreshToken(null);
     setIsLoggedIn(true);
     notifySuccess(`Welcome, ${newUser.name}!`);
   };
@@ -1129,6 +1393,7 @@ export default function App() {
         const data = await res.json();
         setCurrentUser(data.user);
         setAuthToken(data.token || null);
+        setRefreshToken(data.refreshToken || null);
         setIsLoggedIn(true);
         return;
       }
@@ -1158,28 +1423,6 @@ export default function App() {
     }
   };
 
-  const handleDemoLogin = async () => {
-    setAuthError('');
-    try {
-      const res = await fetch('/api/auth/demo', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setCurrentUser(data.user);
-        setAuthToken(data.token || null);
-        setIsLoggedIn(true);
-        notifySuccess(`Signed into ${data.user.shopName}`);
-        return;
-      }
-    } catch {
-      // Offline fallback below
-    }
-    const { password: _omit, ...safeDemo } = DEFAULT_USER;
-    setCurrentUser(safeDemo);
-    setAuthToken(null);
-    setIsLoggedIn(true);
-    notifySuccess(`Opened offline demo (${safeDemo.shopName})`);
-  };
-
   const handleRequestOtp = async (identifier) => {
     try {
       const res = await fetch('/api/auth/request-otp', {
@@ -1189,12 +1432,12 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setAuthError(data.detail || 'Unable to generate OTP');
+        setAuthError(data.detail || 'Unable to generate verification code');
         return null;
       }
       return data;
     } catch {
-      setAuthError('Server unavailable for OTP reset while offline.');
+      setAuthError('Server unavailable for verification while offline.');
       return null;
     }
   };
@@ -1208,7 +1451,7 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setAuthError(data.detail || 'Invalid OTP or password');
+        setAuthError(data.detail || 'Invalid code or password');
         return false;
       }
       notifySuccess('Password reset successfully. Sign in with your new password.');
@@ -1220,14 +1463,34 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    if (authToken) {
+      fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
+    }
     setIsLoggedIn(false);
     setAuthToken(null);
+    setRefreshToken(null);
+    setCurrentUser(null);
+    try {
+      window.sessionStorage.removeItem('chhotu_pos_session');
+      window.sessionStorage.removeItem('chhotu_pos_token');
+      window.sessionStorage.removeItem('chhotu_pos_refresh');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleLogoutAllDevices = async () => {
+    if (authToken) {
+      await fetch('/api/auth/logout-all', { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
+    }
+    notifySuccess('Signed out across all active counters and devices.');
+    handleSignOut();
   };
 
   if (customerOrderPreview) {
     return (
       <CustomerOrderView
-        shopName={currentUser?.shopName || 'Chhotu Kirana Store'}
+        shopName={currentUser?.shopName || 'Storefront'}
         shopId={shopId}
         products={products}
         isDarkMode={isDarkMode}
@@ -1242,6 +1505,8 @@ export default function App() {
       <AuthScreen
         isDarkMode={isDarkMode}
         setIsDarkMode={setIsDarkMode}
+        currentLang={currentLang}
+        onChangeLang={handleLanguageChange}
         authMode={authMode}
         setAuthMode={setAuthMode}
         authError={authError}
@@ -1250,9 +1515,10 @@ export default function App() {
         setLoginInput={setLoginInput}
         signupInput={signupInput}
         setSignupInput={setSignupInput}
+        rememberMe={rememberMe}
+        setRememberMe={setRememberMe}
         onLogin={handleLogin}
         onSignup={handleSignup}
-        onDemoLogin={handleDemoLogin}
         onRequestOtp={handleRequestOtp}
         onResetPassword={handleResetPassword}
       />
@@ -1278,6 +1544,7 @@ export default function App() {
   const shellCanvas = isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900';
   const sidebarCls = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  const showOnboarding = !onboardingDismissed && (products.length === 0 || bills.length === 0);
 
   return (
     <div className={`min-h-screen ${shellCanvas} md:flex transition-colors duration-200`}>
@@ -1303,7 +1570,7 @@ export default function App() {
           <BrandMark />
           <div className="min-w-0">
             <h1 className="text-sm font-extrabold truncate">{currentUser?.shopName || 'Chhotu POS'}</h1>
-            <p className="text-xs text-slate-500 truncate">{currentUser?.name} • {shopId}</p>
+            <p className="text-xs text-slate-500 truncate">{currentUser?.name} • {(currentUser?.role || 'owner').toUpperCase()}</p>
           </div>
         </div>
 
@@ -1338,6 +1605,24 @@ export default function App() {
               </button>
             );
           })}
+
+          <div className="pt-3 mt-3 border-t border-slate-500/15 space-y-1">
+            <button
+              onClick={() => setOpsModalMode('shift')}
+              className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-semibold ${isDarkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'}`}
+            >
+              <span className="flex items-center gap-2.5"><Wallet className="w-4 h-4 text-teal-600" /> Cash Drawer</span>
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${shiftInfo?.active ? 'bg-emerald-500/15 text-emerald-600' : 'bg-slate-500/15 text-slate-500'}`}>
+                {shiftInfo?.active ? 'OPEN' : 'CLOSED'}
+              </span>
+            </button>
+            <button
+              onClick={() => setOpsModalMode('staff')}
+              className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold ${isDarkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'}`}
+            >
+              <Users className="w-4 h-4 text-teal-600" /> Switch Staff PIN
+            </button>
+          </div>
         </nav>
 
         <div className={`p-4 border-t space-y-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
@@ -1386,6 +1671,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setCommandOpen(true)}
+              className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${isDarkMode ? 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-800'}`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Quick Jump</span>
+              <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15">Ctrl+K</kbd>
+            </button>
+
             {pendingSyncCount > 0 ? (
               <button
                 onClick={async () => {
@@ -1417,12 +1711,13 @@ export default function App() {
 
             <button
               onClick={() => setActiveTab('orders')}
-              className={`md:hidden relative p-2 rounded-lg border ${isDarkMode ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-700'}`}
+              className={`md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${isDarkMode ? 'border-slate-800 text-slate-200' : 'border-slate-200 text-slate-700'}`}
               aria-label="Orders"
             >
-              <FileText className="w-4 h-4" />
+              <FileText className="w-3.5 h-3.5 text-teal-600" />
+              <span>{uiLabels.ordersTab}</span>
               {bills.length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1.5 rounded-full bg-teal-700 text-white text-[10px] font-bold">
+                <span className="px-1.5 rounded-full bg-teal-700 text-white text-[10px] font-bold">
                   {bills.length}
                 </span>
               )}
@@ -1437,7 +1732,15 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => fetchAllData(shopId === 'shop_01')}
+              onClick={handleSignOut}
+              className="md:hidden p-2 rounded-lg border border-red-500/20 text-red-500 hover:bg-red-500/10"
+              aria-label="Sign Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={fetchAllData}
               className={`p-2 rounded-lg border ${isDarkMode ? 'border-slate-800 text-slate-400 hover:text-white' : 'border-slate-200 text-slate-600 hover:text-teal-700'}`}
               aria-label="Refresh store data"
             >
@@ -1446,20 +1749,6 @@ export default function App() {
           </div>
         </header>
 
-        {shopId === 'shop_01' && (
-          <div className={`px-4 md:px-7 py-2 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-300' : 'bg-teal-50/70 border-teal-100 text-teal-900'}`}>
-            <span className="font-medium">Demo Sandbox (`shop_01`) • Preloaded with 20 Kirana SKUs</span>
-            <div className="flex items-center gap-2">
-              <button onClick={handleRunDemo} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800">
-                <Play className="w-3 h-3" /> {uiLabels.runDemo}
-              </button>
-              <button onClick={handleResetDemo} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-teal-300 bg-white hover:bg-teal-50'}`}>
-                Reset
-              </button>
-            </div>
-          </div>
-        )}
-
         <main className="flex-1 p-4 md:p-7 max-w-6xl w-full mx-auto space-y-6">
           {loadingData && products.length === 0 ? (
             <SkeletonCardGrid isDarkMode={isDarkMode} count={4} />
@@ -1467,6 +1756,39 @@ export default function App() {
             <>
               {activeTab === 'home' && (
                 <div className="space-y-6">
+                  {showOnboarding && (
+                    <div className={`p-5 border rounded-2xl space-y-4 ${isDarkMode ? 'bg-slate-900 border-teal-800/50' : 'bg-teal-50/60 border-teal-200'}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-extrabold">Store Setup Checklist</h3>
+                          <p className="text-xs text-slate-500">Complete these steps to launch your counter</p>
+                        </div>
+                        <button onClick={() => setOnboardingDismissed(true)} className="text-xs font-semibold text-slate-500 hover:text-slate-700">Dismiss</button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className={`p-3.5 rounded-xl border space-y-2 ${cardBg}`}>
+                          <p className="font-bold">1. Tax &amp; UPI Details</p>
+                          <p className="text-slate-500">{currentUser?.upiId ? `UPI set (${currentUser.upiId})` : 'Set GSTIN & UPI ID for QR invoices'}</p>
+                          <button onClick={() => setActiveTab('profile')} className="text-teal-600 font-bold hover:underline">Configure Profile</button>
+                        </div>
+                        <div className={`p-3.5 rounded-xl border space-y-2 ${cardBg}`}>
+                          <p className="font-bold">2. Inventory Catalog ({products.length} SKUs)</p>
+                          <p className="text-slate-500">{products.length > 0 ? 'Catalog ready' : 'Load 20 Kirana SKUs or upload CSV'}</p>
+                          {products.length === 0 ? (
+                            <button onClick={handleInstallStarterKit} className="text-teal-600 font-bold hover:underline">Load Starter Catalog</button>
+                          ) : (
+                            <button onClick={() => setActiveTab('stock')} className="text-teal-600 font-bold hover:underline">Manage Stock</button>
+                          )}
+                        </div>
+                        <div className={`p-3.5 rounded-xl border space-y-2 ${cardBg}`}>
+                          <p className="font-bold">3. Cash Drawer &amp; First Bill</p>
+                          <p className="text-slate-500">{shiftInfo?.active ? 'Cash shift open' : 'Open galla float & create first bill'}</p>
+                          <button onClick={() => setActiveTab('billing')} className="text-teal-600 font-bold hover:underline">Open POS Register</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <button
                       onClick={() => setActiveTab('orders')}
@@ -1532,11 +1854,11 @@ export default function App() {
 
                         <div className="text-center space-y-1">
                           <h3 className="font-bold text-lg">{uiLabels.speakTitle}</h3>
-                          <p className="text-xs text-slate-500">Try: &ldquo;{uiLabels.speakDesc}&rdquo;</p>
+                          <p className="text-xs text-slate-500">Examples: &ldquo;{uiLabels.speakDesc}&rdquo;</p>
                         </div>
 
                         <div className="flex flex-wrap justify-center gap-2">
-                          {SAMPLE_VOICE_CHIPS.map(chip => (
+                          {VOICE_EXAMPLES.map(chip => (
                             <button
                               key={chip}
                               type="button"
@@ -1661,6 +1983,29 @@ export default function App() {
                                 <p className="font-medium">{confirmationPending.unavailableItems.join(', ')}</p>
                               </div>
                             )}
+
+                            {confirmationPending.intent === 'billing' && (
+                              <div className="grid grid-cols-3 gap-1.5 pt-1">
+                                {[
+                                  { id: 'cash', label: 'Cash' },
+                                  { id: 'upi', label: 'UPI QR' },
+                                  { id: 'udhaar', label: 'Udhaar' }
+                                ].map(pm => (
+                                  <button
+                                    key={pm.id}
+                                    type="button"
+                                    onClick={() => setConfirmationPending({ ...confirmationPending, paymentMode: pm.id })}
+                                    className={`py-2 rounded-lg text-xs font-bold border transition-all ${
+                                      (confirmationPending.paymentMode || 'cash') === pm.id
+                                        ? 'bg-teal-700 text-white border-teal-700'
+                                        : (isDarkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600')
+                                    }`}
+                                  >
+                                    {pm.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
 
                           <div className="pt-3 border-t border-slate-500/15 flex items-center justify-between">
@@ -1717,6 +2062,9 @@ export default function App() {
                   currentUser={currentUser}
                   cart={cart}
                   setCart={setCart}
+                  heldBills={heldBills}
+                  onHoldCurrentBill={handleHoldCurrentBill}
+                  onResumeHeldBill={handleResumeHeldBill}
                   inventorySearch={inventorySearch}
                   setInventorySearch={setInventorySearch}
                   searchInputRef={searchInputRef}
@@ -1739,6 +2087,7 @@ export default function App() {
                   updateCartQty={updateCartQty}
                   removeFromCart={removeFromCart}
                   onPlaceOrder={handlePlaceCartOrder}
+                  onQuickAddCustomer={handleQuickAddCustomer}
                   onNotify={notifySuccess}
                 />
               )}
@@ -1749,6 +2098,7 @@ export default function App() {
                   uiLabels={uiLabels}
                   products={products}
                   initialFilter={stockInitialFilter}
+                  suppliersData={suppliersData}
                   onDownloadInventoryPdf={() => {
                     exportInventoryPdf(products, currentUser);
                     notifySuccess('Inventory PDF downloaded.');
@@ -1757,7 +2107,11 @@ export default function App() {
                   onUpdateProduct={handleUpdateProduct}
                   onAddProduct={handleAddProduct}
                   onBulkImportProducts={handleBulkImportProducts}
+                  onInstallStarterKit={handleInstallStarterKit}
                   onRecordPurchase={handleRecordPurchase}
+                  onPaySupplier={handlePaySupplier}
+                  onRefreshSuppliers={handleRefreshSuppliers}
+                  onAdjustStock={handleAdjustStock}
                 />
               )}
 
@@ -1797,6 +2151,7 @@ export default function App() {
                   setUdhaarForm={setUdhaarForm}
                   onRecordUdhaar={recordUdhaarTransaction}
                   onUpdateCustomerPhone={handleUpdateCustomerPhone}
+                  onUpdateCustomerDetails={handleUpdateCustomerDetails}
                   onPreviewBill={(b) => setPreviewBill(b)}
                   onDownloadBillPdf={(b) => {
                     exportBillPdf(b, currentUser);
@@ -1825,6 +2180,7 @@ export default function App() {
                     notifySuccess('Day-End Galla PDF downloaded.');
                   }}
                   onExportBillsCsv={() => { exportBillsCsv(bills); notifySuccess('Bills CSV downloaded.'); }}
+                  onExportGstr1Csv={() => { exportGstr1Csv(bills); notifySuccess('GSTR-1 CSV downloaded.'); }}
                   onExportInventoryCsv={() => { exportInventoryCsv(products); notifySuccess('Inventory CSV downloaded.'); }}
                   onExportLedgerCsv={() => { exportLedgerCsv(customers, ledger); notifySuccess('Udhaar CSV downloaded.'); }}
                   onExportBackupJson={() => {
@@ -1833,8 +2189,10 @@ export default function App() {
                   }}
                   onImportBackupJson={handleImportBackupJson}
                   onOpenCustomerOrderView={() => setCustomerOrderPreview(true)}
-                  onResetDemo={handleResetDemo}
+                  onOpenOpsModal={(mode) => setOpsModalMode(mode)}
+                  onNotifyError={(msg) => setErrorMsg(msg)}
                   onLogout={handleSignOut}
+                  onLogoutAllDevices={handleLogoutAllDevices}
                 />
               )}
             </>
@@ -1869,6 +2227,34 @@ export default function App() {
           })}
         </nav>
       </div>
+
+      <CommandPaletteModal
+        open={commandOpen}
+        isDarkMode={isDarkMode}
+        products={products}
+        customers={customers}
+        bills={bills}
+        onClose={() => setCommandOpen(false)}
+        onAddToCart={addToCart}
+        onNavigate={(tab) => setActiveTab(tab)}
+        onOpenShiftModal={() => setOpsModalMode('shift')}
+        onPreviewBill={(b) => setPreviewBill(b)}
+      />
+
+      <OperationsModal
+        mode={opsModalMode}
+        isDarkMode={isDarkMode}
+        shiftInfo={shiftInfo}
+        staffList={staffList}
+        auditLogs={auditLogs}
+        currentRole={currentUser?.role || 'owner'}
+        onClose={() => setOpsModalMode(null)}
+        onOpenShift={handleOpenShift}
+        onCloseShift={handleCloseShift}
+        onRecordCashMovement={handleRecordCashMovement}
+        onAddStaff={handleAddStaff}
+        onSwitchPin={handleSwitchPin}
+      />
 
       <ReceiptModal
         bill={previewBill}

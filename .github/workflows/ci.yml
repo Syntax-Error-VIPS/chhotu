@@ -10,8 +10,41 @@ jobs:
   test-and-build:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: chhotu
+          POSTGRES_PASSWORD: chhotu_ci_pass
+          POSTGRES_DB: chhotu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify SQL Migrations against PostgreSQL 16
+        env:
+          PGPASSWORD: chhotu_ci_pass
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          psql -h 127.0.0.1 -U chhotu -d chhotu_test -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial_schema.sql
+          psql -h 127.0.0.1 -U chhotu -d chhotu_test -v ON_ERROR_STOP=1 -f supabase/migrations/002_enterprise_hardening.sql
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -21,7 +54,12 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements.txt
 
+      - name: Compile check all Python modules
+        run: python -m compileall -q backend api
+
       - name: Run backend tests
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/0
         run: python -m unittest backend/tests/test_voice_and_inventory.py -v
 
       - name: Set up Node.js
@@ -33,7 +71,7 @@ jobs:
         run: npm --prefix frontend/client ci || npm --prefix frontend/client install
 
       - name: Run frontend unit tests
-        run: node --test frontend/client/tests/voiceParser.test.mjs
+        run: node --test frontend/client/tests/voiceParser.test.mjs frontend/client/tests/qrAndExport.test.mjs
 
       - name: Build frontend
         run: npm --prefix frontend/client run build

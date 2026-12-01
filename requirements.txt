@@ -6,4 +6,5 @@ httpx
 python-multipart
 python-dotenv
 supabase
+redis
 gunicorn

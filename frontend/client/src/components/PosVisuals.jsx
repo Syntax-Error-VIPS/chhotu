@@ -15,8 +15,19 @@ export function BrandMark({ size = 'md' }) {
   );
 }
 
-export function SkuBadge({ name }) {
+export function SkuBadge({ name, imageUrl = '' }) {
+  const [imgErr, setImgErr] = useState(false);
   const meta = getItemMeta(name);
+  if (imageUrl && !imgErr) {
+    return (
+      <img
+        src={imageUrl}
+        alt={name}
+        onError={() => setImgErr(true)}
+        className="w-9 h-9 rounded-lg object-cover border border-slate-500/20 shrink-0 bg-white"
+      />
+    );
+  }
   return (
     <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold tracking-tight shrink-0 ${meta.tone}`}>
       {meta.abbr}
@@ -41,14 +52,22 @@ export function SkeletonCardGrid({ isDarkMode, count = 4 }) {
 }
 
 export function SalesAnalyticsChart({ bills, isDarkMode }) {
+  const [rangeDays, setRangeDays] = useState(7);
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+
   const days = [];
-  for (let i = 6; i >= 0; i--) {
+  for (let i = rangeDays - 1; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
     const key = localDateStr(d);
-    const label = d.toLocaleDateString('en-IN', { weekday: 'short' });
-    days.push({ key, label, cash: 0, udhaar: 0 });
+    const label = rangeDays <= 7
+      ? d.toLocaleDateString('en-IN', { weekday: 'short' })
+      : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+    days.push({ key, label, cash: 0, udhaar: 0, count: 0 });
   }
+
+  let totalCash = 0;
+  let totalUdhaar = 0;
 
   bills.forEach((b) => {
     if (b.is_return) return;
@@ -65,42 +84,84 @@ export function SalesAnalyticsChart({ bills, isDarkMode }) {
     const cashPart = Math.max(0, total - udhaarPart);
     bucket.cash += cashPart;
     bucket.udhaar += udhaarPart;
+    bucket.count += 1;
+    totalCash += cashPart;
+    totalUdhaar += udhaarPart;
   });
 
   const maxVal = Math.max(100, ...days.map((d) => d.cash + d.udhaar));
+  const grandPeriod = totalCash + totalUdhaar;
+  const cashPct = grandPeriod > 0 ? Math.round((totalCash / grandPeriod) * 100) : 100;
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  const activeBar = hoveredIdx != null ? days[hoveredIdx] : null;
 
   return (
-    <div className={`p-5 border rounded-xl space-y-4 ${cardBg}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={`p-5 border rounded-2xl space-y-4 ${cardBg}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold">7-Day Revenue Breakdown</h3>
-          <p className="text-xs text-slate-500">Cash/UPI collections vs Udhaar credit</p>
+          <h3 className="text-sm font-bold">{rangeDays}-Day Revenue Analytics</h3>
+          <p className="text-xs text-slate-500">
+            {activeBar
+              ? `${activeBar.label}: Cash/UPI ₹${Math.round(activeBar.cash)} • Udhaar ₹${Math.round(activeBar.udhaar)} (${activeBar.count} bills)`
+              : `Total ₹${Math.round(grandPeriod)} • ${cashPct}% Instant Cash/UPI vs ${100 - cashPct}% Credit`}
+          </p>
         </div>
-        <div className="flex items-center gap-4 text-xs font-medium">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-teal-600" /> Cash / UPI
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" /> Udhaar
-          </span>
+        <div className="flex items-center gap-2">
+          <div className={`flex p-0.5 rounded-lg border text-xs ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+            {[7, 14, 30].map(n => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => { setRangeDays(n); setHoveredIdx(null); }}
+                className={`px-2.5 py-1 rounded-md font-bold ${rangeDays === n ? 'bg-teal-700 text-white' : 'text-slate-500'}`}
+              >
+                {n}D
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-7 gap-2 items-end h-32 pt-2">
-        {days.map((d) => {
+      {/* Payment Mix Bar */}
+      <div className={`w-full h-2 rounded-full overflow-hidden flex ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}>
+        <div className="bg-teal-600 h-full transition-all" style={{ width: `${cashPct}%` }} />
+        <div className="bg-amber-500 h-full transition-all" style={{ width: `${100 - cashPct}%` }} />
+      </div>
+
+      <div
+        className="grid gap-1.5 items-end h-36 pt-6 relative"
+        style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}
+      >
+        {days.map((d, idx) => {
           const cashH = Math.round((d.cash / maxVal) * 100);
           const udhaarH = Math.round((d.udhaar / maxVal) * 100);
+          const isHovered = hoveredIdx === idx;
           return (
-            <div key={d.key} className="flex flex-col items-center gap-1.5 h-full justify-end">
+            <div
+              key={d.key}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx(isHovered ? null : idx)}
+              className="flex flex-col items-center gap-1 h-full justify-end cursor-pointer relative group"
+            >
+              {isHovered && (
+                <div className={`absolute -top-7 left-1/2 -translate-x-1/2 z-20 px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shadow-md border ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-900 border-slate-800 text-white'}`}>
+                  ₹{Math.round(d.cash + d.udhaar)}
+                </div>
+              )}
               <div
-                className={`w-full max-w-[34px] h-24 rounded-md flex flex-col justify-end overflow-hidden ${isDarkMode ? 'bg-slate-800/70' : 'bg-slate-100'}`}
-                title={`${d.label}: Cash/UPI ₹${Math.round(d.cash)} • Udhaar ₹${Math.round(d.udhaar)}`}
+                className={`w-full max-w-[30px] h-24 rounded-md flex flex-col justify-end overflow-hidden transition-all ${
+                  isHovered ? 'ring-2 ring-teal-500' : ''
+                } ${isDarkMode ? 'bg-slate-800/70' : 'bg-slate-100'}`}
               >
                 {udhaarH > 0 && <div className="w-full bg-amber-500 transition-all" style={{ height: `${udhaarH}%` }} />}
                 {cashH > 0 && <div className="w-full bg-teal-600 transition-all" style={{ height: `${cashH}%` }} />}
               </div>
-              <span className="text-xs font-medium text-slate-500">{d.label}</span>
+              {(rangeDays <= 7 || idx % 5 === 0 || idx === days.length - 1) ? (
+                <span className="text-[11px] font-medium text-slate-500 truncate max-w-full">{d.label}</span>
+              ) : (
+                <span className="text-[11px] text-transparent select-none">.</span>
+              )}
             </div>
           );
         })}
@@ -145,7 +206,7 @@ export function BarcodeScannerModal({ open, isDarkMode, onClose, onDetected }) {
               return;
             }
           } catch {
-            // Keep scanning on frame errors
+            // Continue scanning
           }
           if (!cancelled) requestAnimationFrame(tick);
         };
@@ -210,7 +271,7 @@ export function BarcodeScannerModal({ open, isDarkMode, onClose, onDetected }) {
               type="text"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Type barcode (e.g. 8901491101813)"
+              placeholder="Scan or type barcode (e.g. 8901491101813)"
               className={`flex-1 px-3.5 py-2.5 text-sm border rounded-xl focus:outline-none focus:border-teal-600 ${isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
               autoFocus
             />

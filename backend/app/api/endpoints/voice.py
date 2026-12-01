@@ -3,6 +3,7 @@ import re
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from app.core.config import settings
+from app.core.logging_config import logger
 from app.core.security import get_optional_user, rate_limit
 from app.db.supabase_client import get_supabase
 from app.schemas.voice import ParseResponse, VoiceParseRequest
@@ -612,7 +613,7 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
             parsed.setdefault("unavailableItems", [])
             return parsed
         except Exception as e:
-            print("Gemini fallback skipped:", e)
+            logger.warning("Gemini fallback skipped: %s", e)
 
     return {
         "cleanedText": raw_text,

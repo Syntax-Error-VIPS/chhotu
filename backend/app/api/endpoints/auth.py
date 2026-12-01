@@ -1,12 +1,32 @@
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
-from fastapi import APIRouter, Depends, HTTPException
-from app.core.security import create_access_token, get_current_user, rate_limit
+from fastapi import APIRouter, Depends, Header, HTTPException
+import httpx
+from app.core.config import settings
+from app.core.logging_config import logger
+from app.core.security import (
+    bump_user_token_version,
+    create_access_token,
+    get_current_user,
+    get_redis_client,
+    get_user_token_version,
+    rate_limit,
+    revoke_token,
+    verify_access_token,
+)
 from app.db.supabase_client import get_supabase
-from app.schemas.inventory import AuthLogin, AuthRegister, OtpRequest, PasswordReset, ProfileUpdate
+from app.schemas.inventory import (
+    AuthLogin,
+    AuthRegister,
+    OtpRequest,
+    PasswordReset,
+    ProfileUpdate,
+    RefreshRequest,
+)
 
 router = APIRouter()
 
@@ -34,58 +54,133 @@ def derive_shop_id(shop_name: str, phone: str) -> str:
     return f"{slug or 'shop'}_{suffix}"
 
 
-_LOCAL_USERS = [
-    {
-        "id": 1,
-        "name": "Ramesh Kumar",
-        "shopName": "Ramesh Kirana Store",
-        "email": "ramesh@kirana.com",
-        "phone": "9876543210",
-        "password_hash": hash_password("password123"),
-        "gstin": "07AAAAA0000A1Z5",
-        "upiId": "rameshkirana@upi",
-        "address": "Main Market, Shop #01",
-        "shopId": "shop_01",
-    }
-]
-
-# In-memory short-lived OTP store keyed by normalized identifier
-_OTP_STORE: dict[str, tuple[str, float]] = {}
+_LOCAL_USERS: list[dict] = []
+_OTP_STORE: dict[str, dict] = {}
+_OTP_TTL_SECONDS = 600
+_OTP_MAX_ATTEMPTS = 5
 
 
 def _get_client():
     try:
         return get_supabase()
-    except Exception:
+    except Exception as exc:
+        logger.error("Supabase client error: %s", exc)
+        if settings.STRICT_DB_MODE:
+            raise HTTPException(status_code=503, detail="Database connection unavailable")
         return None
 
 
+def _handle_db_error(exc: Exception, action: str) -> None:
+    logger.error("Database failure during %s: %s", action, exc)
+    if settings.STRICT_DB_MODE:
+        raise HTTPException(status_code=503, detail=f"Database error during {action}")
+
+
+def _state_code_from_gstin(gstin: str, fallback: str = "07") -> str:
+    clean = (gstin or "").strip()
+    if len(clean) >= 2 and clean[:2].isdigit():
+        return clean[:2]
+    return fallback
+
+
 def _public_user(user: dict) -> dict:
+    gstin = user.get("gstin") or ""
     return {
         "id": user.get("id"),
         "name": user.get("name"),
         "shopName": user.get("shopName") or user.get("shop_name"),
         "email": user.get("email"),
         "phone": user.get("phone"),
-        "gstin": user.get("gstin") or "",
+        "role": user.get("role") or "owner",
+        "gstin": gstin,
+        "stateCode": user.get("stateCode") or user.get("state_code") or _state_code_from_gstin(gstin),
         "upiId": user.get("upiId") or user.get("upi_id") or "",
         "address": user.get("address") or "",
         "shopId": user.get("shopId") or user.get("shop_id") or "shop_01",
+        "tokenVersion": int(user.get("token_version") or user.get("tokenVersion") or 1),
     }
 
 
 def _issue_session(user_dict: dict) -> dict:
     pub = _public_user(user_dict)
-    token = create_access_token({
-        "sub": str(pub.get("id") or pub.get("phone") or pub["shopId"]),
+    sub = str(pub.get("id") or pub.get("phone") or pub["shopId"])
+    tv = max(int(pub.get("tokenVersion") or 1), get_user_token_version(pub["shopId"], sub))
+    claims = {
+        "sub": sub,
+        "name": pub.get("name") or "Owner",
         "shopId": pub["shopId"],
         "email": pub.get("email") or "",
-    })
-    return {"user": pub, "token": token}
+        "role": pub.get("role") or "owner",
+        "tv": tv,
+    }
+    token = create_access_token(claims, expires_in_seconds=3600, token_type="access")
+    refresh = create_access_token(claims, expires_in_seconds=7 * 86400, token_type="refresh")
+    return {"user": pub, "token": token, "refreshToken": refresh}
+
+
+def _save_otp(ident: str, otp_hash: str) -> None:
+    payload = {"hash": otp_hash, "exp": time.time() + _OTP_TTL_SECONDS, "attempts": 0}
+    r = get_redis_client()
+    if r is not None:
+        try:
+            r.setex(f"otp:{ident}", _OTP_TTL_SECONDS, json.dumps(payload))
+            return
+        except Exception as exc:
+            logger.warning("Redis OTP save failed: %s", exc)
+    _OTP_STORE[ident] = payload
+
+
+def _load_otp(ident: str) -> dict | None:
+    r = get_redis_client()
+    if r is not None:
+        try:
+            raw = r.get(f"otp:{ident}")
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+    return _OTP_STORE.get(ident)
+
+
+def _increment_otp_attempt(ident: str, entry: dict) -> None:
+    entry["attempts"] = int(entry.get("attempts", 0)) + 1
+    r = get_redis_client()
+    if r is not None:
+        try:
+            ttl = max(30, int(entry["exp"] - time.time()))
+            r.setex(f"otp:{ident}", ttl, json.dumps(entry))
+            return
+        except Exception:
+            pass
+    _OTP_STORE[ident] = entry
+
+
+def _clear_otp(ident: str) -> None:
+    r = get_redis_client()
+    if r is not None:
+        try:
+            r.delete(f"otp:{ident}")
+        except Exception:
+            pass
+    _OTP_STORE.pop(ident, None)
+
+
+async def _dispatch_otp_sms(target_ident: str, otp_code: str) -> None:
+    if not settings.SMS_PROVIDER_KEY:
+        return
+    # Supports webhook endpoint URL in SMS_PROVIDER_KEY (https://...) or bearer provider notification
+    if settings.SMS_PROVIDER_KEY.startswith("http://") or settings.SMS_PROVIDER_KEY.startswith("https://"):
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.post(
+                    settings.SMS_PROVIDER_KEY,
+                    json={"to": target_ident, "otp": otp_code, "template": "chhotu_reset"},
+                )
+        except Exception as exc:
+            logger.error("SMS webhook dispatch failed: %s", exc)
 
 
 def _find_supabase_user(supabase, phone: str = "", email: str = "", identifier: str = "") -> dict | None:
-    """Parameterized lookups — avoids PostgREST .or_() string interpolation."""
     if phone:
         res = supabase.table("users").select("*").eq("phone", phone.strip()).execute()
         if res.data:
@@ -109,16 +204,21 @@ def _find_supabase_user(supabase, phone: str = "", email: str = "", identifier: 
 async def register(payload: AuthRegister):
     shop_id = derive_shop_id(payload.shopName, payload.phone)
     pw_hash = hash_password(payload.password)
+    gstin = (payload.gstin or "").strip()
+    state_code = _state_code_from_gstin(gstin)
     user_record = {
         "name": payload.name.strip(),
         "shopName": payload.shopName.strip(),
         "email": payload.email.strip().lower(),
         "phone": payload.phone.strip(),
         "password_hash": pw_hash,
-        "gstin": (payload.gstin or "").strip(),
+        "role": "owner",
+        "gstin": gstin,
+        "state_code": state_code,
         "upiId": (payload.upiId or f"{payload.phone.strip()}@upi").strip(),
         "address": (payload.address or "").strip(),
         "shopId": shop_id,
+        "token_version": 1,
     }
 
     supabase = _get_client()
@@ -137,17 +237,20 @@ async def register(payload: AuthRegister):
                 "email": user_record["email"],
                 "phone": user_record["phone"],
                 "password_hash": pw_hash,
+                "role": "owner",
                 "gstin": user_record["gstin"],
+                "state_code": state_code,
                 "upi_id": user_record["upiId"],
                 "address": user_record["address"],
                 "shop_id": shop_id,
+                "token_version": 1,
             }).execute()
             if res.data:
                 return _issue_session(res.data[0])
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            _handle_db_error(exc, "register")
 
     for u in _LOCAL_USERS:
         if u["phone"] == user_record["phone"] or u["email"] == user_record["email"]:
@@ -171,8 +274,8 @@ async def login(payload: AuthLogin):
                 return _issue_session(db_user)
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            _handle_db_error(exc, "login")
 
     for u in _LOCAL_USERS:
         if u["phone"] == raw_ident or u["email"].lower() == ident:
@@ -183,10 +286,48 @@ async def login(payload: AuthLogin):
     raise HTTPException(status_code=401, detail="Invalid credentials")
 
 
-@router.post("/demo", dependencies=[Depends(rate_limit("auth_demo", 30, 60))])
-async def demo_session():
-    """Issue a signed demo session for the sandboxed demo kirana store."""
-    return _issue_session(_LOCAL_USERS[0])
+@router.post("/refresh", dependencies=[Depends(rate_limit("auth_refresh", 30, 60))])
+async def refresh_session(payload: RefreshRequest):
+    claims = verify_access_token(payload.refreshToken, expected_type="refresh")
+    if not claims:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    new_token = create_access_token({
+        "sub": claims["sub"],
+        "name": claims.get("name", "Owner"),
+        "shopId": claims["shopId"],
+        "email": claims.get("email", ""),
+        "role": claims.get("role", "owner"),
+        "tv": claims.get("tv", 1),
+    }, expires_in_seconds=3600, token_type="access")
+    return {"token": new_token}
+
+
+@router.post("/logout")
+async def logout(authorization: str | None = Header(default=None)):
+    if authorization and authorization.lower().startswith("bearer "):
+        revoke_token(authorization.split(" ", 1)[1])
+    return {"status": "signed_out"}
+
+
+@router.post("/logout-all")
+async def logout_all_devices(current_user: dict = Depends(get_current_user)):
+    """Revoke every active session & refresh token for the current shop user globally."""
+    shop_id = current_user["shopId"]
+    sub = str(current_user.get("sub") or shop_id)
+    next_version = bump_user_token_version(shop_id, sub)
+
+    supabase = _get_client()
+    if supabase:
+        try:
+            supabase.table("users").update({"token_version": next_version}).eq("shop_id", shop_id).execute()
+        except Exception as exc:
+            _handle_db_error(exc, "logout_all")
+
+    for u in _LOCAL_USERS:
+        if u.get("shopId") == shop_id:
+            u["token_version"] = next_version
+
+    return {"status": "all_devices_signed_out", "tokenVersion": next_version}
 
 
 @router.post("/request-otp", dependencies=[Depends(rate_limit("auth_otp", 10, 60))])
@@ -197,37 +338,49 @@ async def request_otp(payload: OtpRequest):
     if not matched and supabase:
         try:
             matched = _find_supabase_user(supabase, identifier=payload.identifier.strip()) is not None
-        except Exception:
+        except Exception as exc:
+            _handle_db_error(exc, "request_otp")
             matched = False
 
     if not matched:
         raise HTTPException(status_code=404, detail="No registered account found for that phone or email")
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
-    _OTP_STORE[ident] = (hash_password(otp_code), time.time() + 600)
-    return {
+    _save_otp(ident, hash_password(otp_code))
+    await _dispatch_otp_sms(payload.identifier.strip(), otp_code)
+
+    res_body = {
         "status": "sent",
-        "message": "6-digit verification OTP generated (demo mode preview shown below).",
-        "demoOtp": otp_code,
-        "expiresInSeconds": 600,
+        "message": "6-digit verification code sent to your registered contact.",
+        "expiresInSeconds": _OTP_TTL_SECONDS,
     }
+    if settings.APP_ENV.lower() != "production" and not settings.SMS_PROVIDER_KEY:
+        res_body["devVerificationCode"] = otp_code
+    return res_body
 
 
 @router.post("/reset-password", dependencies=[Depends(rate_limit("auth_reset", 10, 60))])
 async def reset_password(payload: PasswordReset):
     ident = payload.identifier.strip().lower()
-    entry = _OTP_STORE.get(ident)
+    entry = _load_otp(ident)
     if not entry:
-        raise HTTPException(status_code=400, detail="Please request an OTP first")
-    stored_hash, exp = entry
-    if time.time() > exp:
-        _OTP_STORE.pop(ident, None)
-        raise HTTPException(status_code=400, detail="OTP expired. Please request a new one")
-    if not verify_password(payload.otp.strip(), stored_hash):
-        raise HTTPException(status_code=401, detail="Invalid OTP code")
+        raise HTTPException(status_code=400, detail="Please request a verification code first")
+    if time.time() > float(entry.get("exp", 0)):
+        _clear_otp(ident)
+        raise HTTPException(status_code=400, detail="Verification code expired. Please request a new one")
+    if int(entry.get("attempts", 0)) >= _OTP_MAX_ATTEMPTS:
+        _clear_otp(ident)
+        raise HTTPException(status_code=429, detail="Too many wrong OTP attempts. Request a new verification code.")
+    if not verify_password(payload.otp.strip(), entry.get("hash", "")):
+        _increment_otp_attempt(ident, entry)
+        remaining = max(0, _OTP_MAX_ATTEMPTS - int(entry.get("attempts", 0)))
+        if remaining == 0:
+            _clear_otp(ident)
+            raise HTTPException(status_code=429, detail="Too many wrong OTP attempts. Request a new verification code.")
+        raise HTTPException(status_code=401, detail=f"Invalid verification code ({remaining} attempts remaining)")
 
     new_hash = hash_password(payload.new_password)
-    _OTP_STORE.pop(ident, None)
+    _clear_otp(ident)
 
     updated = False
     supabase = _get_client()
@@ -237,8 +390,8 @@ async def reset_password(payload: PasswordReset):
             if db_user:
                 supabase.table("users").update({"password_hash": new_hash}).eq("id", db_user["id"]).execute()
                 updated = True
-        except Exception:
-            pass
+        except Exception as exc:
+            _handle_db_error(exc, "reset_password")
 
     for u in _LOCAL_USERS:
         if u["phone"] == payload.identifier.strip() or u["email"].lower() == ident:
@@ -260,6 +413,9 @@ async def update_profile(
         raise HTTPException(status_code=403, detail="Forbidden for this shop")
 
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if "gstin" in updates and updates["gstin"]:
+        updates.setdefault("state_code", _state_code_from_gstin(updates["gstin"]))
+
     supabase = _get_client()
     if supabase and updates:
         try:
@@ -272,6 +428,7 @@ async def update_profile(
                 "gstin": "gstin",
                 "upiId": "upi_id",
                 "address": "address",
+                "state_code": "state_code",
             }
             for src_key, dst_key in field_map.items():
                 if src_key in updates:
@@ -279,8 +436,8 @@ async def update_profile(
             res = supabase.table("users").update(db_updates).eq("shop_id", shop_id).execute()
             if res.data:
                 return {"user": _public_user(res.data[0])}
-        except Exception:
-            pass
+        except Exception as exc:
+            _handle_db_error(exc, "update_profile")
 
     for u in _LOCAL_USERS:
         if u.get("shopId") == shop_id:

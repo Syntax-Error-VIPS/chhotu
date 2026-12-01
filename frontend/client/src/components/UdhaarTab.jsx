@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileText, MessageSquare, ChevronDown, ChevronUp, Eye, Phone, Check } from 'lucide-react';
+import { FileText, MessageSquare, ChevronDown, ChevronUp, Eye, Phone, Check, ShieldAlert } from 'lucide-react';
 import { daysSince } from '../data/mockData';
 
 export default function UdhaarTab({
@@ -12,13 +12,15 @@ export default function UdhaarTab({
   setUdhaarForm,
   onRecordUdhaar,
   onUpdateCustomerPhone,
+  onUpdateCustomerDetails,
   onDownloadBillPdf,
   onPreviewBill,
   onRemindWhatsApp
 }) {
   const [expandedCustomerId, setExpandedCustomerId] = useState(null);
-  const [editingPhoneId, setEditingPhoneId] = useState(null);
-  const [phoneInput, setPhoneInput] = useState('');
+  const [editingCustomerId, setEditingCustomerId] = useState(null);
+  const [editCustForm, setEditCustForm] = useState({ phone: '', gstin: '', credit_limit: '', due_date: '' });
+  const [agingFilter, setAgingFilter] = useState('all'); // all | 7d | 30d
 
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
   const inputCls = isDarkMode
@@ -26,6 +28,21 @@ export default function UdhaarTab({
     : 'px-3 py-2.5 text-xs border border-slate-300 bg-white text-slate-900 rounded-xl focus:outline-none focus:border-teal-600';
 
   const totalOutstanding = Number(customers.reduce((s, c) => s + Number(c.balance || 0), 0).toFixed(2));
+
+  const enrichedCustomers = customers.map(c => {
+    const custTx = ledger.filter(entry => (
+      entry.customer_id != null
+        ? entry.customer_id === c.id
+        : (entry.customer_name || '').toLowerCase() === (c.name || '').toLowerCase()
+    ));
+    const latestCredit = custTx.find(t => t.type === 'credit');
+    const overdueDays = c.balance > 0 && latestCredit ? daysSince(latestCredit.created_at) : 0;
+    return { ...c, custTx, overdueDays };
+  }).filter(c => {
+    if (agingFilter === '7d') return c.balance > 0 && c.overdueDays >= 7;
+    if (agingFilter === '30d') return c.balance > 0 && c.overdueDays >= 30;
+    return true;
+  });
 
   return (
     <div className="space-y-6">
@@ -77,14 +94,26 @@ export default function UdhaarTab({
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              <input
-                type="text"
-                placeholder="Customer Name"
-                value={udhaarForm.customerName}
-                onChange={(e) => setUdhaarForm({ ...udhaarForm, customerId: null, customerName: e.target.value })}
-                className={inputCls}
-                required
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  list="udhaar-customer-list"
+                  placeholder="Customer Name"
+                  value={udhaarForm.customerName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const hit = customers.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
+                    setUdhaarForm({ ...udhaarForm, customerId: hit ? hit.id : null, customerName: val });
+                  }}
+                  className={`w-full ${inputCls}`}
+                  required
+                />
+                <datalist id="udhaar-customer-list">
+                  {customers.map(c => (
+                    <option key={c.id} value={c.name} />
+                  ))}
+                </datalist>
+              </div>
               <input
                 type="number"
                 min="1"
@@ -115,21 +144,40 @@ export default function UdhaarTab({
         </div>
 
         <div className="lg:col-span-7 space-y-4">
-          <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-            {uiLabels.activeLedger} ({customers.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              {uiLabels.activeLedger} ({enrichedCustomers.length})
+            </h2>
+            <div className="flex gap-1.5">
+              {[
+                { id: 'all', label: 'All' },
+                { id: '7d', label: 'Overdue 7d+' },
+                { id: '30d', label: 'Overdue 30d+' }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAgingFilter(tab.id)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold border ${
+                    agingFilter === tab.id
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : (isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-600')
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="space-y-3">
-            {customers.map(c => {
+            {enrichedCustomers.map(c => {
               const isOpen = expandedCustomerId === c.id;
-              const custTx = ledger.filter(entry => (
-                entry.customer_id != null
-                  ? entry.customer_id === c.id
-                  : (entry.customer_name || '').toLowerCase() === (c.name || '').toLowerCase()
-              ));
+              const custTx = c.custTx;
               const totalCredit = custTx.filter(t => t.type === 'credit').reduce((s, t) => s + Number(t.amount || 0), 0);
               const totalPaid = custTx.filter(t => t.type === 'payment').reduce((s, t) => s + Number(t.amount || 0), 0);
-              const latestCredit = custTx.find(t => t.type === 'credit');
-              const overdueDays = c.balance > 0 && latestCredit ? daysSince(latestCredit.created_at) : 0;
+              const limit = Number(c.credit_limit || 0);
+              const nearLimit = limit > 0 && Number(c.balance || 0) >= limit;
 
               return (
                 <div key={c.id} className={`border rounded-2xl overflow-hidden transition-all ${cardBg}`}>
@@ -142,18 +190,26 @@ export default function UdhaarTab({
                         {(c.name || '?')[0].toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <p className="text-sm font-bold truncate flex items-center gap-1">
                             {c.name}
                             {isOpen ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
                           </p>
-                          {overdueDays >= 7 && (
+                          {c.overdueDays >= 7 && (
                             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-red-500/15 text-red-600 shrink-0">
-                              {overdueDays}d overdue
+                              {c.overdueDays}d overdue
+                            </span>
+                          )}
+                          {nearLimit && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 shrink-0">
+                              <ShieldAlert className="w-3 h-3" /> Limit ₹{limit}
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 tabular-nums">{c.phone && c.phone !== 'N/A' ? c.phone : 'No phone'} • ID #{c.id}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {c.phone && c.phone !== 'N/A' ? c.phone : 'No phone'} • ID #{c.id}
+                          {c.gstin ? ` • GSTIN ${c.gstin}` : ''}
+                        </p>
                       </div>
                     </div>
 
@@ -190,40 +246,83 @@ export default function UdhaarTab({
 
                   {isOpen && (
                     <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDarkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/70'}`}>
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        {editingPhoneId === c.id ? (
-                          <div className="flex items-center gap-2 w-full">
+                      <div className="space-y-2 text-xs">
+                        {editingCustomerId === c.id ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <input
                               type="text"
-                              value={phoneInput}
-                              onChange={(e) => setPhoneInput(e.target.value)}
-                              placeholder="10-digit WhatsApp phone"
-                              className={`flex-1 ${inputCls}`}
+                              value={editCustForm.phone}
+                              onChange={(e) => setEditCustForm({ ...editCustForm, phone: e.target.value })}
+                              placeholder="WhatsApp phone"
+                              className={inputCls}
                             />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onUpdateCustomerPhone(c.id, phoneInput.trim());
-                                setEditingPhoneId(null);
-                              }}
-                              className="p-2.5 rounded-xl bg-emerald-600 text-white"
-                            >
-                              <Check className="w-4 h-4" />
-                            </button>
+                            <input
+                              type="text"
+                              value={editCustForm.gstin}
+                              onChange={(e) => setEditCustForm({ ...editCustForm, gstin: e.target.value.toUpperCase() })}
+                              placeholder="Customer B2B GSTIN (opt)"
+                              className={inputCls}
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              value={editCustForm.credit_limit}
+                              onChange={(e) => setEditCustForm({ ...editCustForm, credit_limit: e.target.value })}
+                              placeholder="Credit limit (₹, 0=unlimited)"
+                              className={inputCls}
+                            />
+                            <div className="flex gap-2">
+                              <input
+                                type="date"
+                                value={editCustForm.due_date}
+                                onChange={(e) => setEditCustForm({ ...editCustForm, due_date: e.target.value })}
+                                className={`flex-1 ${inputCls}`}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (onUpdateCustomerDetails) {
+                                    await onUpdateCustomerDetails(c.id, {
+                                      phone: editCustForm.phone.trim() || null,
+                                      gstin: editCustForm.gstin.trim() || null,
+                                      credit_limit: editCustForm.credit_limit !== '' ? Number(editCustForm.credit_limit) : 0,
+                                      due_date: editCustForm.due_date || null
+                                    });
+                                  } else {
+                                    onUpdateCustomerPhone?.(c.id, editCustForm.phone.trim());
+                                  }
+                                  setEditingCustomerId(null);
+                                }}
+                                className="px-3 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <>
+                          <div className="flex items-center justify-between gap-2">
                             <span className="text-xs text-slate-500 flex items-center gap-1.5">
-                              <Phone className="w-3.5 h-3.5" /> {c.phone && c.phone !== 'N/A' ? c.phone : 'No phone saved'}
+                              <Phone className="w-3.5 h-3.5" />
+                              {c.phone && c.phone !== 'N/A' ? c.phone : 'No phone'}
+                              {limit > 0 ? ` • Limit ₹${limit}` : ''}
+                              {c.due_date ? ` • Due ${c.due_date}` : ''}
                             </span>
                             <button
                               type="button"
-                              onClick={() => { setEditingPhoneId(c.id); setPhoneInput(c.phone === 'N/A' ? '' : (c.phone || '')); }}
+                              onClick={() => {
+                                setEditingCustomerId(c.id);
+                                setEditCustForm({
+                                  phone: c.phone === 'N/A' ? '' : (c.phone || ''),
+                                  gstin: c.gstin || '',
+                                  credit_limit: c.credit_limit ? String(c.credit_limit) : '',
+                                  due_date: c.due_date || ''
+                                });
+                              }}
                               className="text-xs font-bold text-teal-600 hover:underline"
                             >
-                              Edit Phone
+                              Edit Phone / Limit / GSTIN
                             </button>
-                          </>
+                          </div>
                         )}
                       </div>
 
@@ -273,7 +372,7 @@ export default function UdhaarTab({
             {bills.slice(0, 6).map(b => (
               <div key={b.id} className={`p-4 border rounded-2xl flex items-center justify-between gap-2 ${cardBg}`}>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold truncate">Bill #{b.id} • ₹{b.total}</p>
+                  <p className="text-sm font-bold truncate">{b.invoice_number || `Bill #${b.id}`} • ₹{b.total}</p>
                   <p className="text-xs text-slate-500 truncate">{b.customer_name || 'Cash Customer'}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
