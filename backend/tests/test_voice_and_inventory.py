@@ -156,6 +156,13 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.put(f"/api/auth/profile/{self.owner_shop_id}", json={"name": "Hack"}).status_code, 401)
 
     def test_starter_kit_products_and_public_store(self):
+        ramesh_login = self.client.post("/api/auth/login", json={"identifier": "9876543210", "password": "password123"})
+        self.assertEqual(ramesh_login.status_code, 200)
+        self.assertEqual(ramesh_login.json()["user"]["shopId"], "shop_01")
+        ramesh_prods = self.client.get("/api/products", headers={"Authorization": f"Bearer {ramesh_login.json()['token']}"})
+        self.assertEqual(ramesh_prods.status_code, 200)
+        self.assertEqual(len(ramesh_prods.json()), 20)
+
         empty_prods = self.client.get("/api/products", headers=self.owner_headers)
         self.assertEqual(empty_prods.status_code, 200)
         self.assertEqual(len(empty_prods.json()), 0)

@@ -55,7 +55,25 @@ def derive_shop_id(shop_name: str, phone: str) -> str:
     return f"{slug or 'shop'}_{suffix}"
 
 
+_DEFAULT_RAMESH_USER = {
+    "id": 1,
+    "name": "Ramesh Kumar",
+    "shopName": "Ramesh Kirana Store",
+    "email": "ramesh@kirana.com",
+    "phone": "9876543210",
+    "password_hash": hash_password("password123"),
+    "role": "owner",
+    "gstin": "07AAAAA0000A1Z5",
+    "state_code": "07",
+    "upiId": "rameshkirana@upi",
+    "address": "Main Market, Shop #01",
+    "shopId": "shop_01",
+    "token_version": 1,
+}
+
 _LOCAL_USERS: list[dict] = load_scope("users", [])
+if not any(u.get("shopId") == "shop_01" or u.get("phone") == "9876543210" for u in _LOCAL_USERS):
+    _LOCAL_USERS.insert(0, dict(_DEFAULT_RAMESH_USER))
 _OTP_STORE: dict[str, dict] = {}
 _OTP_TTL_SECONDS = 600
 _OTP_MAX_ATTEMPTS = 5

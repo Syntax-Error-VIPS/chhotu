@@ -65,18 +65,65 @@ def _next_id() -> int:
 
 def get_shop_store(shop_id: str) -> dict:
     if shop_id not in _SHOP_STORES:
-        _SHOP_STORES[shop_id] = {
-            "products": [],
-            "customers": [],
-            "ledger": [],
-            "bills": [],
-            "orders": [],
-            "purchases": [],
-            "batches": [],
-            "adjustments": [],
-            "supplier_payments": [],
-            "invoice_seq": {},
-        }
+        if shop_id == "shop_01":
+            now_iso = datetime.now(timezone.utc).isoformat()
+            _SHOP_STORES[shop_id] = {
+                "products": [
+                    {
+                        "id": idx + 1,
+                        **deepcopy(p),
+                        "mrp": p["price"],
+                        "wholesale_price": round(float(p["price"]) * 0.92, 2),
+                        "low_stock_threshold": 10.0,
+                        "shop_id": shop_id,
+                    }
+                    for idx, p in enumerate(STARTER_KIRANA_CATALOG)
+                ],
+                "customers": [
+                    {"id": 1, "name": "Ramesh", "phone": "9876543210", "gstin": "", "credit_limit": 0.0, "balance": 350.0, "shop_id": shop_id},
+                    {"id": 2, "name": "Sunita", "phone": "9123456789", "gstin": "", "credit_limit": 0.0, "balance": 0.0, "shop_id": shop_id},
+                    {"id": 3, "name": "Mohan", "phone": "9988776655", "gstin": "", "credit_limit": 0.0, "balance": 150.0, "shop_id": shop_id},
+                ],
+                "ledger": [
+                    {"id": 1, "customer_id": 1, "customer_name": "Ramesh", "amount": 350.0, "type": "credit", "note": "Opening Udhaar", "created_at": now_iso, "shop_id": shop_id},
+                    {"id": 2, "customer_id": 3, "customer_name": "Mohan", "amount": 150.0, "type": "credit", "note": "Opening Udhaar", "created_at": now_iso, "shop_id": shop_id},
+                ],
+                "bills": [],
+                "orders": [
+                    {
+                        "id": 1,
+                        "customer_name": "Ramesh",
+                        "phone": "9876543210",
+                        "tracking_code": "ORD-SHOP01",
+                        "items": [
+                            {"name": "Atta", "qty": 5, "unit": "kg", "price": 240},
+                            {"name": "Cooking Oil", "qty": 1, "unit": "litre", "price": 140},
+                        ],
+                        "total": 380.0,
+                        "status": "Pending",
+                        "created_at": now_iso,
+                        "shop_id": shop_id,
+                    }
+                ],
+                "purchases": [],
+                "batches": [],
+                "adjustments": [],
+                "supplier_payments": [],
+                "invoice_seq": {},
+            }
+        else:
+            _SHOP_STORES[shop_id] = {
+                "products": [],
+                "customers": [],
+                "ledger": [],
+                "bills": [],
+                "orders": [],
+                "purchases": [],
+                "batches": [],
+                "adjustments": [],
+                "supplier_payments": [],
+                "invoice_seq": {},
+            }
     return _SHOP_STORES[shop_id]
 
 

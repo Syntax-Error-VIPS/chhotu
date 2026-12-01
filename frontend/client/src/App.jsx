@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import {
+  DEFAULT_USER, getMockProducts, getMockCustomers, getMockLedger, getMockOrders,
   deriveShopId, daysUntil, localDateStr, loadStorage, saveStorage
 } from './data/mockData';
 import { idbGet, idbSet } from './utils/indexedDb';
@@ -215,11 +216,12 @@ export default function App() {
         idbGet(storageKey('orders'), [])
       ]);
       if (!active) return;
-      setProducts(Array.isArray(p) ? p : []);
-      setCustomers(Array.isArray(c) ? c : []);
-      setLedger(Array.isArray(l) ? l : []);
+      const isDefaultShop = shopId === 'shop_01';
+      setProducts(Array.isArray(p) && p.length > 0 ? p : (isDefaultShop ? getMockProducts() : []));
+      setCustomers(Array.isArray(c) && c.length > 0 ? c : (isDefaultShop ? getMockCustomers() : []));
+      setLedger(Array.isArray(l) && l.length > 0 ? l : (isDefaultShop ? getMockLedger() : []));
       setBills(Array.isArray(b) ? b : []);
-      setOrders(Array.isArray(o) ? o : []);
+      setOrders(Array.isArray(o) && o.length > 0 ? o : (isDefaultShop ? getMockOrders() : []));
       setPendingSyncCount(getSyncQueue(shopId).length);
       hydratedShopRef.current = shopId;
 
@@ -1351,12 +1353,14 @@ export default function App() {
         notifySuccess(`Welcome, ${user.name}!`);
         return;
       }
-      const err = await res.json().catch(() => ({}));
-      const msg = Array.isArray(err?.detail)
-        ? err.detail.map(d => d.msg).join(', ')
-        : (err?.detail || (res.status === 409 ? 'Account already exists with this phone or email.' : 'Unable to register account.'));
-      setAuthError(msg);
-      return;
+      if (res.status >= 400 && res.status < 500) {
+        const err = await res.json().catch(() => ({}));
+        const msg = Array.isArray(err?.detail)
+          ? err.detail.map(d => d.msg).join(', ')
+          : (err?.detail || (res.status === 409 ? 'Account already exists with this phone or email.' : 'Unable to register account.'));
+        setAuthError(msg);
+        return;
+      }
     } catch {
       // Offline fallback below
     }
@@ -1399,7 +1403,7 @@ export default function App() {
         setIsLoggedIn(true);
         return;
       }
-      if (!res.ok) {
+      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 422 || res.status === 429) {
         const err = await res.json().catch(() => ({}));
         setAuthError(err.detail || 'Invalid credentials.');
         return;
@@ -1410,7 +1414,8 @@ export default function App() {
 
     const pwHash = await sha256Hex(loginInput.password);
     const ident = loginInput.identifier.trim().toLowerCase();
-    const found = registeredUsers.find(u => {
+    const candidates = [...registeredUsers, DEFAULT_USER];
+    const found = candidates.find(u => {
       const matchIdent = u.phone === loginInput.identifier.trim() || u.email?.toLowerCase() === ident;
       if (!matchIdent) return false;
       if (u.passwordHash) return u.passwordHash === pwHash;

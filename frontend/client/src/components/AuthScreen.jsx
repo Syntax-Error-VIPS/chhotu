@@ -182,12 +182,12 @@ export default function AuthScreen({
                   <span>{authError}</span>
                 </div>
                 {authMode === 'login' && /invalid credentials/i.test(authError) && (
-                  <p className="text-[11px] pl-6 text-slate-600 dark:text-slate-300">
+                  <p className="text-[11px] pl-6 text-slate-700 dark:text-slate-300">
                     New store? Switch to{' '}
                     <button
                       type="button"
                       onClick={() => { setAuthMode('signup'); setAuthError(''); }}
-                      className="font-bold text-teal-600 hover:underline"
+                      className="font-bold text-teal-700 dark:text-teal-400 hover:underline"
                     >
                       Register
                     </button>
