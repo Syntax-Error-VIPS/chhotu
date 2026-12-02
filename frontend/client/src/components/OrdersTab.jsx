@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Download, FileText, Share2, CheckCircle2, X, Clock, Eye, RotateCcw, Search } from 'lucide-react';
 import { parseBillItems } from '../utils/exportBill';
 import { daysSince, localDateStr } from '../data/mockData';
@@ -27,7 +27,15 @@ export default function OrdersTab({
   const [returningBill, setReturningBill] = useState(null);
   const [returnQuantities, setReturnQuantities] = useState({});
 
-  const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
+  useEffect(() => {
+    if (!returningBill) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setReturningBill(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [returningBill]);
+
   const pendingOrders = orders.filter(o => (o.status || 'Pending') === 'Pending');
   const todayStr = localDateStr();
   const q = billSearch.trim().toLowerCase();
@@ -79,35 +87,37 @@ export default function OrdersTab({
   };
 
   const modeBadgeCls = (bill) => {
-    if (bill.is_return) return 'bg-red-500/15 text-red-600';
-    if (bill.payment_mode === 'udhaar') return 'bg-red-500/15 text-red-600';
-    if (bill.payment_mode === 'split') return 'bg-amber-500/15 text-amber-700 dark:text-amber-400';
-    if (bill.payment_mode === 'upi') return 'bg-sky-500/15 text-sky-700 dark:text-sky-400';
-    return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400';
+    if (bill.is_return) return 'bg-red-500/12 text-red-600 dark:text-red-400';
+    if (bill.payment_mode === 'udhaar') return 'bg-red-500/12 text-red-600 dark:text-red-400';
+    if (bill.payment_mode === 'split') return 'bg-amber-500/12 text-amber-700 dark:text-amber-400';
+    if (bill.payment_mode === 'upi') return 'bg-sky-500/12 text-sky-700 dark:text-sky-400';
+    return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400';
   };
 
   return (
-    <div className="space-y-6">
-      <div className={`p-5 border rounded-2xl flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
-        <div className="flex flex-wrap items-center gap-6 text-xs">
-          <div>
-            <span className="text-xs font-semibold text-slate-500 block">Today&apos;s Sales</span>
-            <span className="text-lg font-extrabold tabular-nums">₹{dayEndSummary.salesTotal}</span>
+    <div className="space-y-5">
+      {/* Unified KPI Strip */}
+      <div className="ui-surface px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center divide-x divide-hairline">
+          <div className="pr-5">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Today&apos;s Sales</span>
+            <span className="text-lg font-extrabold numeral">₹{dayEndSummary.salesTotal}</span>
           </div>
-          <div>
-            <span className="text-xs font-semibold text-slate-500 block">Est. Profit</span>
-            <span className="text-lg font-extrabold text-emerald-600 tabular-nums">₹{dayEndSummary.estProfit}</span>
+          <div className="px-5">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Est. Profit</span>
+            <span className="text-lg font-extrabold text-emerald-600 numeral">₹{dayEndSummary.estProfit}</span>
           </div>
-          <div>
-            <span className="text-xs font-semibold text-slate-500 block">Today Bills</span>
-            <span className="text-lg font-extrabold tabular-nums">{dayEndSummary.billCount}</span>
+          <div className="pl-5">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Today Bills</span>
+            <span className="text-lg font-extrabold numeral">{dayEndSummary.billCount}</span>
           </div>
         </div>
         <button
+          type="button"
           onClick={onShareDayEndWhatsApp}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors"
         >
-          <Share2 className="w-4 h-4" />
+          <Share2 className="w-3.5 h-3.5" />
           Share Day-End Report
         </button>
       </div>
@@ -115,7 +125,7 @@ export default function OrdersTab({
       <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
 
       {pendingOrders.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <h2 className="text-xs font-bold text-amber-600 uppercase tracking-wider flex items-center gap-1.5">
             <Clock className="w-4 h-4" />
             {uiLabels.pendingOrders} ({pendingOrders.length})
@@ -124,7 +134,7 @@ export default function OrdersTab({
             {pendingOrders.map(order => {
               const items = parseBillItems(order.items);
               return (
-                <div key={order.id} className={`p-4 border rounded-2xl space-y-3 ${cardBg}`}>
+                <div key={order.id} className="ui-surface p-4 space-y-3">
                   <div className="flex items-start justify-between">
                     <div>
                       <p className="text-sm font-bold">{order.customer_name}</p>
@@ -134,12 +144,12 @@ export default function OrdersTab({
                       </p>
                       {order.delivery_address && <p className="text-xs text-slate-500 mt-0.5">{order.delivery_address}</p>}
                     </div>
-                    <span className="text-sm font-extrabold tabular-nums">₹{order.total}</span>
+                    <span className="text-sm font-extrabold numeral">₹{order.total}</span>
                   </div>
                   {items.length > 0 && (
-                    <div className="text-xs text-slate-500 space-y-1">
+                    <div className="text-xs text-slate-500 space-y-1 border-t border-hairline pt-2">
                       {items.map((it, i) => (
-                        <div key={i} className="flex justify-between">
+                        <div key={i} className="flex justify-between numeral">
                           <span>{it.name} ({it.qty} {it.unit})</span>
                           <span>₹{it.price}</span>
                         </div>
@@ -148,18 +158,20 @@ export default function OrdersTab({
                   )}
                   <div className="flex gap-2 justify-end pt-1">
                     <button
+                      type="button"
                       onClick={() => onCancelOrder(order.id)}
-                      className="flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-500/25 text-xs font-semibold text-slate-500 hover:text-red-500 transition-colors"
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-hairline text-xs font-semibold text-slate-500 hover:text-red-500 transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
-                      Cancel
+                      {uiLabels.cancel || 'Cancel'}
                     </button>
                     <button
+                      type="button"
                       onClick={() => onCompleteOrder(order)}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 transition-colors"
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 transition-colors"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Deliver &amp; Bill
+                      {uiLabels.deliverBill || 'Deliver & Bill'}
                     </button>
                   </div>
                 </div>
@@ -169,13 +181,13 @@ export default function OrdersTab({
         </div>
       )}
 
-      <div className="space-y-4">
+      <div className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-bold">
-              {uiLabels.orderedBills} ({filteredBills.length})
+              {uiLabels.orderedBills} <span className="text-slate-500 font-medium numeral">({filteredBills.length})</span>
             </h2>
-            <div className="flex gap-1.5">
+            <div className="flex gap-1">
               {[
                 { id: 'today', label: 'Today' },
                 { id: 'week', label: '7 Days' },
@@ -183,11 +195,12 @@ export default function OrdersTab({
               ].map(f => (
                 <button
                   key={f.id}
+                  type="button"
                   onClick={() => setDateFilter(f.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold border ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors ${
                     dateFilter === f.id
-                      ? 'bg-teal-700 text-white border-teal-700'
-                      : (isDarkMode ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-600')
+                      ? 'bg-brand-700 text-white border-brand-700'
+                      : 'border-hairline bg-surface text-slate-500 hover:bg-canvas'
                   }`}
                 >
                   {f.label}
@@ -201,19 +214,19 @@ export default function OrdersTab({
                 value={billSearch}
                 onChange={(e) => { setBillSearch(e.target.value); setVisibleCount(20); }}
                 placeholder="Search customer or INV #..."
-                className={`pl-8 pr-3 py-1.5 text-xs border rounded-lg ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-white border-slate-300 text-slate-900'}`}
+                className="ui-input !pl-8 !py-1.5 !w-48 sm:!w-56"
               />
             </div>
           </div>
 
           {filteredBills.length > 0 && (
             <div className="flex items-center gap-3">
-              <div className={`flex p-0.5 rounded-lg border text-xs ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
-                <button type="button" onClick={() => setViewStyle('cards')} className={`px-2.5 py-1 rounded-md font-bold ${viewStyle === 'cards' ? 'bg-teal-700 text-white' : 'text-slate-500'}`}>Cards</button>
-                <button type="button" onClick={() => setViewStyle('table')} className={`px-2.5 py-1 rounded-md font-bold ${viewStyle === 'table' ? 'bg-teal-700 text-white' : 'text-slate-500'}`}>Table</button>
+              <div className="flex p-0.5 rounded-lg border border-hairline bg-canvas text-xs">
+                <button type="button" onClick={() => setViewStyle('cards')} className={`px-2.5 py-1 rounded-md font-semibold ${viewStyle === 'cards' ? 'bg-brand-700 text-white' : 'text-slate-500'}`}>Cards</button>
+                <button type="button" onClick={() => setViewStyle('table')} className={`px-2.5 py-1 rounded-md font-semibold ${viewStyle === 'table' ? 'bg-brand-700 text-white' : 'text-slate-500'}`}>Table</button>
               </div>
-              <button onClick={onDownloadAllBillsPdf} className="flex items-center gap-1.5 text-xs font-bold text-teal-600 hover:underline">
-                <Download className="w-4 h-4" />
+              <button type="button" onClick={onDownloadAllBillsPdf} className="flex items-center gap-1.5 text-xs font-semibold text-brand-700 dark:text-teal-400 hover:underline">
+                <Download className="w-3.5 h-3.5" />
                 {uiLabels.downloadAll}
               </button>
             </div>
@@ -221,41 +234,45 @@ export default function OrdersTab({
         </div>
 
         {filteredBills.length === 0 ? (
-          <div className={`p-8 border border-dashed rounded-2xl text-center space-y-3 ${cardBg}`}>
+          <div className="ui-surface p-8 border-dashed text-center space-y-3">
             <FileText className="w-8 h-8 text-slate-400 mx-auto" />
             <div className="space-y-1">
               <p className="text-sm font-semibold">No matching bills recorded</p>
               <p className="text-xs text-slate-500">Use Voice or POS Billing to create an invoice or credit note.</p>
             </div>
-            <button onClick={onGoToBilling} className="px-4 py-2.5 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800">Go to Billing</button>
+            <button type="button" onClick={onGoToBilling} className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800">
+              {uiLabels.nav?.billing || 'Go to Billing'}
+            </button>
           </div>
         ) : viewStyle === 'cards' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {pagedBills.map(b => {
               const billItems = parseBillItems(b.items);
               const custName = b.customer_name || 'Cash Customer';
               return (
-                <div key={b.id} className={`p-5 border rounded-2xl space-y-4 transition-all hover:border-teal-600/40 ${cardBg}`}>
+                <div key={b.id} className="ui-surface p-4 space-y-3 transition-colors hover:border-brand-700/40">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0 ${b.is_return ? 'bg-red-500/15 text-red-600' : 'bg-teal-700/15 text-teal-700 dark:text-teal-300'}`}>
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-sm shrink-0 ${b.is_return ? 'bg-red-500/12 text-red-600' : 'bg-brand-700/10 text-brand-700 dark:text-teal-300'}`}>
                         {custName[0].toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-extrabold truncate">{custName}</span>
-                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${modeBadgeCls(b)}`}>
+                          <span className="text-sm font-bold truncate">{custName}</span>
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${modeBadgeCls(b)}`}>
                             {b.is_return ? 'Return' : (b.payment_mode || 'cash')}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500">{b.invoice_number || `Invoice #${b.id}`} • {(b.date || b.created_at)?.slice(0, 10) || 'Today'}</p>
+                        <p className="text-xs text-slate-500 font-mono">
+                          {b.invoice_number || `INV-${b.id}`} • {(b.date || b.created_at)?.slice(0, 10) || 'Today'}
+                        </p>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-lg font-extrabold tabular-nums">{b.is_return ? `-₹${b.total}` : `₹${b.total}`}</p>
+                      <p className="text-base font-extrabold numeral">{b.is_return ? `-₹${b.total}` : `₹${b.total}`}</p>
                       {Number(b.gst_amount) > 0 && (
-                        <p className="text-[11px] text-slate-500">
-                          {Number(b.igst_amount) > 0 ? `IGST ₹${b.igst_amount}` : `CGST+SGST ₹${b.gst_amount}`}
+                        <p className="text-[11px] text-slate-500 numeral">
+                          {Number(b.igst_amount) > 0 ? `IGST ₹${b.igst_amount}` : `GST ₹${b.gst_amount}`}
                         </p>
                       )}
                     </div>
@@ -264,30 +281,30 @@ export default function OrdersTab({
                   {billItems.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {billItems.slice(0, 4).map((it, idx) => (
-                        <span key={idx} className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                        <span key={idx} className="px-2 py-0.5 rounded-md text-[11px] font-medium border border-hairline bg-canvas text-slate-600 dark:text-slate-300 numeral">
                           {it.name} ×{it.qty} • ₹{it.price}
                         </span>
                       ))}
-                      {billItems.length > 4 && <span className="px-2 py-1 text-xs text-slate-500 font-semibold">+{billItems.length - 4} more</span>}
+                      {billItems.length > 4 && <span className="px-1.5 py-0.5 text-[11px] text-slate-500 font-medium">+{billItems.length - 4} more</span>}
                     </div>
                   )}
 
-                  <div className="pt-2 border-t border-slate-500/15 flex flex-wrap justify-between items-center gap-2">
+                  <div className="pt-2.5 border-t border-hairline flex flex-wrap justify-between items-center gap-2">
                     <div className="flex items-center gap-1.5">
-                      <button onClick={() => onPreviewBill(b)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${isDarkMode ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' : 'bg-slate-100 text-slate-800 hover:bg-slate-200'}`}>
+                      <button type="button" onClick={() => onPreviewBill(b)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hairline bg-canvas hover:bg-surface text-xs font-semibold">
                         <Eye className="w-3.5 h-3.5" /> Invoice
                       </button>
-                      <button onClick={() => onShareBillWhatsApp(b)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-bold transition-colors">
-                        <Share2 className="w-3.5 h-3.5" /> WhatsApp
+                      <button type="button" onClick={() => onShareBillWhatsApp(b)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/12 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs font-semibold transition-colors">
+                        <Share2 className="w-3.5 h-3.5" /> {uiLabels.whatsApp || 'WhatsApp'}
                       </button>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {!b.is_return && billItems.length > 0 && (
-                        <button onClick={() => openPartialReturn(b)} className="p-2 rounded-xl text-red-500 hover:bg-red-500/10" title="Return / Credit Note">
+                        <button type="button" onClick={() => openPartialReturn(b)} className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10" title="Return / Credit Note">
                           <RotateCcw className="w-4 h-4" />
                         </button>
                       )}
-                      <button onClick={() => onDownloadBillPdf(b)} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-700 text-white hover:bg-teal-800 text-xs font-bold">
+                      <button type="button" onClick={() => onDownloadBillPdf(b)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-700 text-white hover:bg-brand-800 text-xs font-semibold">
                         <Download className="w-3.5 h-3.5" /> PDF
                       </button>
                     </div>
@@ -297,10 +314,10 @@ export default function OrdersTab({
             })}
           </div>
         ) : (
-          <div className={`border rounded-2xl overflow-hidden ${cardBg}`}>
+          <div className="ui-surface overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className={`border-b text-xs font-bold uppercase tracking-wider text-slate-500 ${isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <tr className="border-b border-hairline bg-canvas text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="py-3 px-4">Invoice</th>
                   <th className="py-3 px-4">Customer</th>
                   <th className="py-3 px-4 hidden sm:table-cell">Items</th>
@@ -309,26 +326,26 @@ export default function OrdersTab({
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-500/15 text-xs">
+              <tbody className="divide-y divide-hairline text-xs">
                 {pagedBills.map(b => {
                   const billItems = parseBillItems(b.items);
                   return (
-                    <tr key={b.id} className="hover:bg-slate-500/5">
-                      <td className="py-3 px-4 font-bold">
+                    <tr key={b.id} className="hover:bg-canvas/70">
+                      <td className="py-2.5 px-4 font-semibold font-mono">
                         {b.invoice_number || `#${b.id}`}
-                        <p className="text-xs font-normal text-slate-500">{(b.date || b.created_at)?.slice(0, 10) || 'Today'}</p>
+                        <p className="text-[11px] font-sans font-normal text-slate-500">{(b.date || b.created_at)?.slice(0, 10) || 'Today'}</p>
                       </td>
-                      <td className="py-3 px-4 font-semibold">{b.customer_name || 'Cash Customer'}</td>
-                      <td className="py-3 px-4 hidden sm:table-cell text-slate-500 max-w-xs truncate">{billItems.map(it => `${it.name} ×${it.qty}`).join(', ')}</td>
-                      <td className="py-3 px-4"><span className={`px-2 py-1 rounded-md text-xs font-bold uppercase ${modeBadgeCls(b)}`}>{b.is_return ? 'Return' : (b.payment_mode || 'cash')}</span></td>
-                      <td className="py-3 px-4 text-right font-extrabold tabular-nums text-sm">{b.is_return ? `-₹${b.total}` : `₹${b.total}`}</td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button onClick={() => onPreviewBill(b)} className="p-2 rounded-lg text-slate-400 hover:text-teal-600"><Eye className="w-4 h-4" /></button>
-                          <button onClick={() => onShareBillWhatsApp(b)} className="p-2 rounded-lg text-emerald-600 hover:bg-emerald-500/10"><Share2 className="w-4 h-4" /></button>
-                          <button onClick={() => onDownloadBillPdf(b)} className="p-2 rounded-lg text-teal-600 hover:bg-teal-500/10"><Download className="w-4 h-4" /></button>
+                      <td className="py-2.5 px-4 font-semibold">{b.customer_name || 'Cash Customer'}</td>
+                      <td className="py-2.5 px-4 hidden sm:table-cell text-slate-500 max-w-xs truncate">{billItems.map(it => `${it.name} ×${it.qty}`).join(', ')}</td>
+                      <td className="py-2.5 px-4"><span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${modeBadgeCls(b)}`}>{b.is_return ? 'Return' : (b.payment_mode || 'cash')}</span></td>
+                      <td className="py-2.5 px-4 text-right font-bold numeral text-sm">{b.is_return ? `-₹${b.total}` : `₹${b.total}`}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button type="button" onClick={() => onPreviewBill(b)} className="p-1.5 rounded-md text-slate-400 hover:text-brand-700"><Eye className="w-4 h-4" /></button>
+                          <button type="button" onClick={() => onShareBillWhatsApp(b)} className="p-1.5 rounded-md text-emerald-600 hover:bg-emerald-500/10"><Share2 className="w-4 h-4" /></button>
+                          <button type="button" onClick={() => onDownloadBillPdf(b)} className="p-1.5 rounded-md text-brand-700 dark:text-teal-400 hover:bg-brand-700/10"><Download className="w-4 h-4" /></button>
                           {!b.is_return && billItems.length > 0 && (
-                            <button onClick={() => openPartialReturn(b)} className="p-2 rounded-lg text-red-500 hover:bg-red-500/10"><RotateCcw className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => openPartialReturn(b)} className="p-1.5 rounded-md text-red-500 hover:bg-red-500/10"><RotateCcw className="w-4 h-4" /></button>
                           )}
                         </div>
                       </td>
@@ -345,7 +362,7 @@ export default function OrdersTab({
             <button
               type="button"
               onClick={() => setVisibleCount(v => v + 20)}
-              className={`px-5 py-2.5 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}
+              className="px-4 py-2 rounded-lg border border-hairline bg-surface hover:bg-canvas text-xs font-semibold numeral"
             >
               Load More Invoices ({filteredBills.length - visibleCount} remaining)
             </button>
@@ -354,34 +371,47 @@ export default function OrdersTab({
       </div>
 
       {returningBill && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className={`w-full max-w-md rounded-2xl border p-5 space-y-4 ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
-              <h3 className="text-sm font-extrabold">Partial Return / Credit Note ({returningBill.invoice_number || `#${returningBill.id}`})</h3>
-              <button type="button" onClick={() => setReturningBill(null)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setReturningBill(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md ui-surface p-5 space-y-4 modal-enter"
+          >
+            <div className="flex items-center justify-between border-b border-hairline pb-3">
+              <h3 className="text-sm font-bold">Partial Return / Credit Note ({returningBill.invoice_number || `#${returningBill.id}`})</h3>
+              <button type="button" onClick={() => setReturningBill(null)} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Close"><X className="w-4 h-4" /></button>
             </div>
-            <div className="space-y-2.5 max-h-60 overflow-y-auto">
+            <div className="space-y-2 max-h-60 overflow-y-auto">
               {parseBillItems(returningBill.items).map((it, idx) => (
-                <div key={idx} className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <div key={idx} className="p-3 rounded-lg border border-hairline bg-canvas text-xs flex items-center justify-between gap-2">
                   <div>
-                    <p className="font-bold">{it.name}</p>
-                    <p className="text-slate-500">Sold: {it.qty} {it.unit} • ₹{it.price}</p>
+                    <p className="font-semibold">{it.name}</p>
+                    <p className="text-slate-500 numeral">Sold: {it.qty} {it.unit} • ₹{it.price}</p>
                   </div>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     max={Number(it.qty || 1)}
                     step="0.5"
                     value={returnQuantities[idx] ?? 0}
                     onChange={(e) => setReturnQuantities(prev => ({ ...prev, [idx]: e.target.value }))}
-                    className={`w-20 px-2.5 py-1.5 text-xs border rounded-lg text-center ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}
+                    className="ui-input !w-20 !py-1.5 text-center numeral"
                   />
                 </div>
               ))}
             </div>
-            <div className="flex gap-2 pt-2">
-              <button type="button" onClick={() => setReturningBill(null)} className="flex-1 py-2.5 rounded-xl border border-slate-500/25 text-xs font-bold">Cancel</button>
-              <button type="button" onClick={confirmPartialReturn} className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700">Issue Credit Note</button>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setReturningBill(null)} className="flex-1 py-2.5 rounded-lg border border-hairline text-xs font-semibold hover:bg-canvas">
+                {uiLabels.cancel || 'Cancel'}
+              </button>
+              <button type="button" onClick={confirmPartialReturn} className="flex-1 py-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700">
+                Issue Credit Note
+              </button>
             </div>
           </div>
         </div>

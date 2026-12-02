@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Wallet, Users, ShieldCheck, KeyRound, History, ArrowDownUp } from 'lucide-react';
 
 export default function OperationsModal({
   mode, // null | 'shift' | 'staff' | 'audit'
-  isDarkMode,
   shiftInfo,
   staffList,
   auditLogs,
@@ -22,26 +21,38 @@ export default function OperationsModal({
   const [staffForm, setStaffForm] = useState({ name: '', role: 'cashier', pin: '' });
   const [pinInput, setPinInput] = useState('');
 
-  if (!mode) return null;
+  useEffect(() => {
+    if (!mode) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, onClose]);
 
-  const surface = isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
-  const inputCls = isDarkMode
-    ? 'w-full px-3.5 py-2.5 text-xs border border-slate-700 bg-slate-950 text-slate-100 rounded-xl focus:outline-none focus:border-teal-500'
-    : 'w-full px-3.5 py-2.5 text-xs border border-slate-300 bg-white text-slate-900 rounded-xl focus:outline-none focus:border-teal-600';
+  if (!mode) return null;
 
   const activeShift = shiftInfo?.active;
   const movements = shiftInfo?.movements || [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
-      <div className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${surface}`}>
-        <div className={`px-5 py-4 border-b flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-          <div className="flex items-center gap-2 text-sm font-extrabold">
-            {mode === 'shift' && <><Wallet className="w-4 h-4 text-teal-600" /><span>Cash Drawer Shift &amp; Petty Cash</span></>}
-            {mode === 'staff' && <><Users className="w-4 h-4 text-teal-600" /><span>Counter Staff &amp; Role Switching</span></>}
-            {mode === 'audit' && <><History className="w-4 h-4 text-teal-600" /><span>Immutable Store Audit Log</span></>}
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg ui-surface rounded-xl shadow-2xl overflow-hidden modal-enter"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-3.5 border-b border-hairline flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-bold">
+            {mode === 'shift' && <><Wallet className="w-4 h-4 text-brand-600" /><span>Cash Drawer &amp; Petty Cash</span></>}
+            {mode === 'staff' && <><Users className="w-4 h-4 text-brand-600" /><span>Counter Staff &amp; Roles</span></>}
+            {mode === 'audit' && <><History className="w-4 h-4 text-brand-600" /><span>Store Activity Log</span></>}
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600" aria-label="Close modal">
+          <button onClick={onClose} className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600" aria-label="Close modal">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -58,37 +69,38 @@ export default function OperationsModal({
                       setCountedCash('');
                       setShiftNote('');
                     }}
-                    className="space-y-4"
+                    className="space-y-3.5"
                   >
-                    <div className={`p-4 rounded-xl border grid grid-cols-2 gap-3 text-xs ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-teal-50/70 border-teal-200'}`}>
-                      <div>
-                        <span className="text-slate-500 block">Opened By</span>
-                        <span className="font-bold text-sm">{activeShift.opened_by}</span>
+                    <div className="rounded-lg border border-hairline bg-elevated/60 grid grid-cols-2 divide-x divide-hairline text-xs">
+                      <div className="p-3">
+                        <span className="text-zinc-500 block">Opened By</span>
+                        <span className="font-semibold text-sm">{activeShift.opened_by}</span>
                       </div>
-                      <div>
-                        <span className="text-slate-500 block">Opening Cash Float</span>
-                        <span className="font-bold text-sm tabular-nums">₹{activeShift.opening_float}</span>
-                      </div>
-                      <div className="col-span-2 pt-2 border-t border-slate-500/15 flex justify-between items-center">
-                        <span className="font-bold">Expected Cash in Galla (incl. Paid-Out):</span>
-                        <span className="text-lg font-extrabold text-teal-600 tabular-nums">₹{activeShift.expected_cash}</span>
+                      <div className="p-3">
+                        <span className="text-zinc-500 block">Opening Float</span>
+                        <span className="font-semibold text-sm numeral">₹{activeShift.opening_float}</span>
                       </div>
                     </div>
+                    <div className="px-3.5 py-2.5 rounded-lg border border-brand-600/25 bg-brand-700/5 flex justify-between items-center text-xs">
+                      <span className="font-semibold">Expected Drawer Cash:</span>
+                      <span className="text-base font-bold text-brand-700 dark:text-teal-300 numeral">₹{activeShift.expected_cash}</span>
+                    </div>
 
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold block">Physical Counted Cash (₹)</label>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium block">Physical Counted Cash (₹)</label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         step="1"
                         required
                         value={countedCash}
                         onChange={(e) => setCountedCash(e.target.value)}
                         placeholder="Count notes & coins in drawer"
-                        className={inputCls}
+                        className="ui-input w-full"
                       />
                       {countedCash !== '' && (
-                        <p className={`text-xs font-bold ${Number(countedCash) - Number(activeShift.expected_cash) === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                        <p className={`text-xs font-semibold numeral ${Number(countedCash) - Number(activeShift.expected_cash) === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
                           Variance: ₹{(Number(countedCash) - Number(activeShift.expected_cash)).toFixed(2)}
                         </p>
                       )}
@@ -98,14 +110,13 @@ export default function OperationsModal({
                       value={shiftNote}
                       onChange={(e) => setShiftNote(e.target.value)}
                       placeholder="Closing notes (optional)"
-                      className={inputCls}
+                      className="ui-input w-full"
                     />
-                    <button type="submit" className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold">
+                    <button type="submit" className="w-full h-10 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">
                       Close Shift &amp; Lock Tally
                     </button>
                   </form>
 
-                  {/* Petty Cash / Drawer Expense Movement */}
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -117,43 +128,44 @@ export default function OperationsModal({
                       });
                       setMoveForm({ movement_type: 'paid_out', amount: '', reason: '' });
                     }}
-                    className={`p-3.5 rounded-xl border space-y-2.5 ${isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'}`}
+                    className="p-3.5 rounded-lg border border-hairline bg-elevated/40 space-y-2.5"
                   >
-                    <p className="text-xs font-bold flex items-center gap-1.5">
-                      <ArrowDownUp className="w-3.5 h-3.5 text-teal-600" />
-                      Log Petty Cash / Drawer Paid-Out
+                    <p className="text-xs font-semibold flex items-center gap-1.5">
+                      <ArrowDownUp className="w-3.5 h-3.5 text-brand-600" />
+                      Petty Cash / Paid-Out
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <select
                         value={moveForm.movement_type}
                         onChange={(e) => setMoveForm({ ...moveForm, movement_type: e.target.value })}
-                        className={inputCls}
+                        className="ui-input"
                       >
                         <option value="paid_out">Paid Out (-)</option>
-                        <option value="expense">Shop Expense (-)</option>
-                        <option value="cash_in">Cash Added (+)</option>
+                        <option value="expense">Expense (-)</option>
+                        <option value="cash_in">Cash In (+)</option>
                       </select>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="1"
                         step="1"
                         placeholder="Amount (₹)"
                         value={moveForm.amount}
                         onChange={(e) => setMoveForm({ ...moveForm, amount: e.target.value })}
-                        className={inputCls}
+                        className="ui-input"
                         required
                       />
                       <input
                         type="text"
-                        placeholder="Reason (e.g. Ice/Tea)"
+                        placeholder="Reason (e.g. Tea/Ice)"
                         value={moveForm.reason}
                         onChange={(e) => setMoveForm({ ...moveForm, reason: e.target.value })}
-                        className={inputCls}
+                        className="ui-input"
                         required
                       />
                     </div>
-                    <button type="submit" className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">
-                      Record Cash Movement
+                    <button type="submit" className="px-3.5 h-8 rounded-lg bg-brand-700 text-white text-xs font-semibold">
+                      Log Movement
                     </button>
                   </form>
                 </div>
@@ -164,62 +176,67 @@ export default function OperationsModal({
                     await onOpenShift({ opening_float: Number(openingFloat || 0), notes: shiftNote });
                     setShiftNote('');
                   }}
-                  className="space-y-3.5"
+                  className="space-y-3"
                 >
-                  <label className="text-xs font-bold block">Opening Cash Float (₹)</label>
+                  <label className="text-xs font-medium block">Opening Cash Float (₹)</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     step="1"
                     required
                     value={openingFloat}
                     onChange={(e) => setOpeningFloat(e.target.value)}
-                    className={inputCls}
+                    className="ui-input w-full"
                   />
                   <input
                     type="text"
                     value={shiftNote}
                     onChange={(e) => setShiftNote(e.target.value)}
                     placeholder="Shift label (e.g. Morning Counter)"
-                    className={inputCls}
+                    className="ui-input w-full"
                   />
-                  <button type="submit" className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold">
-                    Open Cash Drawer Shift
+                  <button type="submit" className="w-full h-10 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold">
+                    Open Cash Shift
                   </button>
                 </form>
               )}
 
               {movements.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-500/15">
-                  <p className="text-xs font-bold text-slate-500 uppercase">Recent Petty Cash Movements</p>
-                  {movements.slice(0, 5).map(m => (
-                    <div key={m.id} className={`p-2.5 rounded-xl border text-xs flex justify-between items-center ${isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'}`}>
-                      <div>
-                        <p className="font-bold">{m.reason}</p>
-                        <p className="text-slate-500">{m.movement_type.replace('_', ' ')} • {m.actor_name}</p>
+                <div className="space-y-2 pt-2 border-t border-hairline">
+                  <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Petty Cash Log</p>
+                  <div className="divide-y divide-hairline border border-hairline rounded-lg overflow-hidden">
+                    {movements.slice(0, 5).map(m => (
+                      <div key={m.id} className="px-3 py-2 text-xs flex justify-between items-center">
+                        <div>
+                          <p className="font-medium">{m.reason}</p>
+                          <p className="text-[11px] text-zinc-500">{m.movement_type.replace('_', ' ')} • {m.actor_name}</p>
+                        </div>
+                        <span className={`font-semibold numeral ${m.movement_type === 'cash_in' ? 'text-emerald-600' : 'text-red-600'}`}>
+                          {m.movement_type === 'cash_in' ? '+' : '-'}₹{m.amount}
+                        </span>
                       </div>
-                      <span className={`font-extrabold tabular-nums ${m.movement_type === 'cash_in' ? 'text-emerald-600' : 'text-red-600'}`}>
-                        {m.movement_type === 'cash_in' ? '+' : '-'}₹{m.amount}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
 
               {Array.isArray(shiftInfo?.history) && shiftInfo.history.filter(s => s.status === 'closed').length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-500/15">
-                  <p className="text-xs font-bold text-slate-500 uppercase">Recent Closed Shifts</p>
-                  {shiftInfo.history.filter(s => s.status === 'closed').slice(0, 4).map(s => (
-                    <div key={s.id} className={`p-3 rounded-xl border text-xs flex justify-between items-center ${isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'}`}>
-                      <div>
-                        <p className="font-bold">{s.closed_by || s.opened_by}</p>
-                        <p className="text-slate-500">Expected ₹{s.expected_cash} • Counted ₹{s.counted_cash}</p>
+                <div className="space-y-2 pt-2 border-t border-hairline">
+                  <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Recent Closed Shifts</p>
+                  <div className="divide-y divide-hairline border border-hairline rounded-lg overflow-hidden">
+                    {shiftInfo.history.filter(s => s.status === 'closed').slice(0, 4).map(s => (
+                      <div key={s.id} className="px-3 py-2 text-xs flex justify-between items-center">
+                        <div>
+                          <p className="font-semibold">{s.closed_by || s.opened_by}</p>
+                          <p className="text-[11px] text-zinc-500 numeral">Exp ₹{s.expected_cash} • Counted ₹{s.counted_cash}</p>
+                        </div>
+                        <span className={`font-bold numeral ${Number(s.variance) === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                          {Number(s.variance) >= 0 ? `+₹${s.variance}` : `-₹${Math.abs(s.variance)}`}
+                        </span>
                       </div>
-                      <span className={`font-extrabold ${Number(s.variance) === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                        {Number(s.variance) >= 0 ? `+₹${s.variance}` : `-₹${Math.abs(s.variance)}`}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
             </>
@@ -234,23 +251,24 @@ export default function OperationsModal({
                   await onSwitchPin(pinInput.trim());
                   setPinInput('');
                 }}
-                className={`p-4 rounded-xl border space-y-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}
+                className="p-3.5 rounded-lg border border-hairline bg-elevated/50 space-y-2.5"
               >
-                <div className="flex items-center gap-2 text-xs font-bold">
-                  <KeyRound className="w-4 h-4 text-teal-600" />
-                  <span>Quick Switch Cashier via PIN (Current role: <span className="uppercase text-teal-600">{currentRole || 'owner'}</span>)</span>
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <KeyRound className="w-3.5 h-3.5 text-brand-600" />
+                  <span>Switch Cashier PIN (Current: <span className="uppercase text-brand-600">{currentRole || 'owner'}</span>)</span>
                 </div>
                 <div className="flex gap-2">
                   <input
                     type="password"
+                    inputMode="numeric"
                     maxLength={6}
-                    placeholder="Enter 4-6 digit staff PIN"
+                    placeholder="4–6 digit PIN"
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    className={`flex-1 ${inputCls}`}
+                    className="ui-input flex-1"
                     required
                   />
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Switch</button>
+                  <button type="submit" className="px-4 h-[38px] rounded-lg bg-brand-700 text-white text-xs font-semibold">Switch</button>
                 </div>
               </form>
 
@@ -261,31 +279,35 @@ export default function OperationsModal({
                     await onAddStaff(staffForm);
                     setStaffForm({ name: '', role: 'cashier', pin: '' });
                   }}
-                  className="space-y-3"
+                  className="space-y-2.5"
                 >
-                  <p className="text-xs font-bold uppercase text-slate-500">Add Staff Member</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Add Staff</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input type="text" placeholder="Staff Name" value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} className={inputCls} required />
-                    <select value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })} className={inputCls}>
+                    <input type="text" placeholder="Name" value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} className="ui-input" required />
+                    <select value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })} className="ui-input">
                       <option value="cashier">Cashier</option>
                       <option value="manager">Manager</option>
                     </select>
-                    <input type="text" maxLength={6} pattern="\d{4,6}" placeholder="PIN (4-6 digits)" value={staffForm.pin} onChange={(e) => setStaffForm({ ...staffForm, pin: e.target.value })} className={inputCls} required />
+                    <input type="text" inputMode="numeric" maxLength={6} pattern="\d{4,6}" placeholder="4–6 digit PIN" value={staffForm.pin} onChange={(e) => setStaffForm({ ...staffForm, pin: e.target.value })} className="ui-input" required />
                   </div>
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Create Staff PIN</button>
+                  <button type="submit" className="px-4 h-9 rounded-lg bg-brand-700 text-white text-xs font-semibold">Add Staff</button>
                 </form>
               )}
 
               <div className="space-y-2">
-                <p className="text-xs font-bold text-slate-500 uppercase">Registered Staff ({staffList.length})</p>
+                <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Registered Staff ({staffList.length})</p>
                 {staffList.length === 0 ? (
-                  <p className="text-xs text-slate-500">No cashiers added yet. Owner account has full privileges.</p>
-                ) : staffList.map(st => (
-                  <div key={st.id} className={`p-3 rounded-xl border text-xs flex items-center justify-between ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                    <span className="font-bold">{st.name}</span>
-                    <span className="px-2 py-0.5 rounded bg-teal-600/15 text-teal-600 font-bold uppercase">{st.role}</span>
+                  <p className="text-xs text-zinc-500">No cashiers added yet. Owner account has full privileges.</p>
+                ) : (
+                  <div className="divide-y divide-hairline border border-hairline rounded-lg overflow-hidden">
+                    {staffList.map(st => (
+                      <div key={st.id} className="px-3 py-2 text-xs flex items-center justify-between">
+                        <span className="font-semibold">{st.name}</span>
+                        <span className="px-2 py-0.5 rounded bg-brand-700/10 text-brand-700 dark:text-teal-300 font-semibold uppercase text-[11px]">{st.role}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             </>
           )}
@@ -293,19 +315,23 @@ export default function OperationsModal({
           {mode === 'audit' && (
             <div className="space-y-2">
               {auditLogs.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500 space-y-2">
-                  <ShieldCheck className="w-7 h-7 mx-auto text-slate-400" />
-                  <p>No audit events recorded in this session yet.</p>
+                <div className="py-8 text-center text-xs text-zinc-500 space-y-2">
+                  <ShieldCheck className="w-6 h-6 mx-auto text-zinc-400" />
+                  <p>No activity recorded yet.</p>
                 </div>
-              ) : auditLogs.map(log => (
-                <div key={log.id} className={`p-3 rounded-xl border text-xs flex justify-between gap-2 ${isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'}`}>
-                  <div className="min-w-0">
-                    <p className="font-bold">{log.action} <span className="text-slate-500 font-normal">({log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''})</span></p>
-                    <p className="text-slate-500 truncate">{log.actor_name} ({log.actor_role})</p>
-                  </div>
-                  <span className="text-[11px] text-slate-400 shrink-0">{(log.created_at || '').slice(11, 19)}</span>
+              ) : (
+                <div className="divide-y divide-hairline border border-hairline rounded-lg overflow-hidden">
+                  {auditLogs.map(log => (
+                    <div key={log.id} className="px-3 py-2.5 text-xs flex justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{log.action} <span className="text-zinc-500 font-normal">({log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''})</span></p>
+                        <p className="text-[11px] text-zinc-500 truncate">{log.actor_name} ({log.actor_role})</p>
+                      </div>
+                      <span className="text-[11px] text-zinc-400 numeral shrink-0">{(log.created_at || '').slice(11, 19)}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>

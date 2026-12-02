@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X, ShoppingCart, Package, User, FileText, ArrowRight, Wallet } from 'lucide-react';
 
 export default function CommandPaletteModal({
   open,
-  isDarkMode,
+  uiLabels = {},
   products,
   customers,
   bills,
@@ -14,132 +14,166 @@ export default function CommandPaletteModal({
   onPreviewBill
 }) {
   const [query, setQuery] = useState('');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+
+  const q = query.trim().toLowerCase();
+  const matchedProducts = useMemo(
+    () => products.filter(p => !q || p.name?.toLowerCase().includes(q) || p.barcode?.toLowerCase().includes(q)).slice(0, 5),
+    [products, q]
+  );
+  const matchedCustomers = useMemo(
+    () => customers.filter(c => !q || c.name?.toLowerCase().includes(q) || c.phone?.includes(q)).slice(0, 4),
+    [customers, q]
+  );
+  const matchedBills = useMemo(
+    () => bills.filter(b => !q || String(b.id).includes(q) || String(b.invoice_number || '').toLowerCase().includes(q) || b.customer_name?.toLowerCase().includes(q)).slice(0, 4),
+    [bills, q]
+  );
+
+  const flatActions = useMemo(() => {
+    const list = [
+      { id: 'act-billing', group: 'Quick', label: uiLabels.billingTab || 'Open POS Billing', meta: 'Enter', icon: 'cart', run: () => { onNavigate('billing'); onClose(); } },
+      { id: 'act-shift', group: 'Quick', label: uiLabels.cashDrawer || 'Cash Drawer Shift', meta: 'Galla', icon: 'wallet', run: () => { onOpenShiftModal(); onClose(); } },
+      { id: 'act-stock', group: 'Quick', label: uiLabels.stockTab || 'Manage Inventory', meta: 'SKUs', icon: 'pkg', run: () => { onNavigate('stock'); onClose(); } },
+    ];
+    matchedProducts.forEach(p => {
+      list.push({
+        id: `prod-${p.id}`,
+        group: 'Products',
+        label: p.name,
+        meta: `₹${p.price}/${p.unit} • ${p.stock} left`,
+        icon: 'pkg',
+        run: () => { onAddToCart(p); onNavigate('billing'); onClose(); }
+      });
+    });
+    matchedCustomers.forEach(c => {
+      list.push({
+        id: `cust-${c.id}`,
+        group: 'Customers',
+        label: c.name,
+        meta: `₹${c.balance} due`,
+        icon: 'user',
+        run: () => { onNavigate('udhaar'); onClose(); }
+      });
+    });
+    matchedBills.forEach(b => {
+      list.push({
+        id: `bill-${b.id}`,
+        group: 'Invoices',
+        label: `${b.invoice_number || `Bill #${b.id}`} — ${b.customer_name || 'Cash'}`,
+        meta: `₹${b.total}`,
+        icon: 'bill',
+        run: () => { onPreviewBill(b); onClose(); }
+      });
+    });
+    return list;
+  }, [matchedProducts, matchedCustomers, matchedBills, uiLabels, onNavigate, onClose, onOpenShiftModal, onAddToCart, onPreviewBill]);
 
   useEffect(() => {
-    if (!open) setQuery('');
+    if (!open) {
+      setQuery('');
+      setSelectedIdx(0);
+    }
   }, [open]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [q]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIdx(i => (flatActions.length > 0 ? (i + 1) % flatActions.length : 0));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIdx(i => (flatActions.length > 0 ? (i - 1 + flatActions.length) % flatActions.length : 0));
+      } else if (e.key === 'Enter' && flatActions[selectedIdx]) {
+        e.preventDefault();
+        flatActions[selectedIdx].run();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, flatActions, selectedIdx, onClose]);
 
   if (!open) return null;
 
-  const q = query.trim().toLowerCase();
-  const matchedProducts = products
-    .filter(p => !q || p.name?.toLowerCase().includes(q) || p.barcode?.toLowerCase().includes(q))
-    .slice(0, 5);
-  const matchedCustomers = customers
-    .filter(c => !q || c.name?.toLowerCase().includes(q) || c.phone?.includes(q))
-    .slice(0, 4);
-  const matchedBills = bills
-    .filter(b => !q || String(b.id).includes(q) || b.customer_name?.toLowerCase().includes(q))
-    .slice(0, 4);
+  const renderIcon = (kind) => {
+    if (kind === 'cart') return <ShoppingCart className="w-3.5 h-3.5 text-brand-600" />;
+    if (kind === 'wallet') return <Wallet className="w-3.5 h-3.5 text-emerald-600" />;
+    if (kind === 'pkg') return <Package className="w-3.5 h-3.5 text-sky-600" />;
+    if (kind === 'user') return <User className="w-3.5 h-3.5 text-amber-600" />;
+    return <FileText className="w-3.5 h-3.5 text-brand-600" />;
+  };
 
-  const surface = isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
-  const rowCls = isDarkMode ? 'hover:bg-slate-800/80 text-slate-200' : 'hover:bg-slate-100 text-slate-800';
+  let lastGroup = '';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-start justify-center pt-16 p-4" role="dialog" aria-modal="true" aria-label="Quick Command Palette">
-      <div className={`w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden ${surface}`}>
-        <div className={`px-4 py-3.5 border-b flex items-center gap-3 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-          <Search className="w-4 h-4 text-teal-600 shrink-0" />
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-start justify-center pt-16 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quick Command Palette"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-xl ui-surface rounded-xl shadow-2xl overflow-hidden modal-enter"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-hairline flex items-center gap-3">
+          <Search className="w-4 h-4 text-brand-600 shrink-0" />
           <input
             type="text"
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search SKUs, barcodes, customers, or invoices (Esc to close)..."
-            className="flex-1 bg-transparent text-sm focus:outline-none"
+            placeholder="Search SKUs, barcodes, customers, or invoices (↑↓ + Enter)..."
+            className="flex-1 bg-transparent text-xs font-medium focus:outline-none text-zinc-900 dark:text-zinc-100"
           />
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Close search">
+          <button onClick={onClose} className="p-1 text-zinc-400 hover:text-zinc-600" aria-label="Close search">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-3 space-y-4">
-          {/* Quick Actions */}
-          <div>
-            <p className="px-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Quick Actions</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-              <button
-                onClick={() => { onNavigate('billing'); onClose(); }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold ${rowCls}`}
-              >
-                <ShoppingCart className="w-3.5 h-3.5 text-teal-600" /> Open POS Billing
-              </button>
-              <button
-                onClick={() => { onOpenShiftModal(); onClose(); }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold ${rowCls}`}
-              >
-                <Wallet className="w-3.5 h-3.5 text-emerald-600" /> Cash Drawer Shift
-              </button>
-              <button
-                onClick={() => { onNavigate('stock'); onClose(); }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold ${rowCls}`}
-              >
-                <Package className="w-3.5 h-3.5 text-sky-600" /> Manage Inventory
-              </button>
-            </div>
-          </div>
-
-          {matchedProducts.length > 0 && (
-            <div>
-              <p className="px-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Products (Tap to add to Bill)</p>
-              <div className="space-y-1">
-                {matchedProducts.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => { onAddToCart(p); onNavigate('billing'); onClose(); }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs ${rowCls}`}
-                  >
-                    <span className="font-semibold">{p.name} <span className="text-slate-500">({p.stock} {p.unit} left)</span></span>
-                    <span className="font-bold text-teal-600 flex items-center gap-1">₹{p.price} <ArrowRight className="w-3 h-3" /></span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {matchedCustomers.length > 0 && (
-            <div>
-              <p className="px-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Customers</p>
-              <div className="space-y-1">
-                {matchedCustomers.map(c => (
-                  <button
-                    key={c.id}
-                    onClick={() => { onNavigate('udhaar'); onClose(); }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs ${rowCls}`}
-                  >
-                    <span className="flex items-center gap-2 font-semibold"><User className="w-3.5 h-3.5 text-slate-400" /> {c.name}</span>
-                    <span className={`font-bold ${c.balance > 0 ? 'text-red-500' : 'text-emerald-600'}`}>₹{c.balance}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {matchedBills.length > 0 && (
-            <div>
-              <p className="px-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Invoices</p>
-              <div className="space-y-1">
-                {matchedBills.map(b => (
-                  <button
-                    key={b.id}
-                    onClick={() => { onPreviewBill(b); onClose(); }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs ${rowCls}`}
-                  >
-                    <span className="flex items-center gap-2 font-semibold"><FileText className="w-3.5 h-3.5 text-slate-400" /> Bill #{b.id} • {b.customer_name}</span>
-                    <span className="font-bold">₹{b.total}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+        <div className="max-h-96 overflow-y-auto p-2 space-y-1">
+          {flatActions.map((act, idx) => {
+            const showGroup = act.group !== lastGroup;
+            lastGroup = act.group;
+            const active = idx === selectedIdx;
+            return (
+              <React.Fragment key={act.id}>
+                {showGroup && (
+                  <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {act.group}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={act.run}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors ${
+                    active ? 'bg-brand-700/10 text-brand-700 dark:text-teal-300 font-semibold' : 'hover:bg-elevated'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    {renderIcon(act.icon)}
+                    <span className="truncate">{act.label}</span>
+                  </span>
+                  <span className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 numeral shrink-0">
+                    <span>{act.meta}</span>
+                    {active && <ArrowRight className="w-3 h-3 text-brand-600" />}
+                  </span>
+                </button>
+              </React.Fragment>
+            );
+          })}
+          {flatActions.length === 0 && (
+            <p className="text-center text-xs text-zinc-500 py-8">No matching results.</p>
           )}
         </div>
       </div>

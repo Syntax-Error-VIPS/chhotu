@@ -6,6 +6,7 @@
   "rewrites": [
     { "source": "/api/ai/(.*)", "destination": "/api/index.py" },
     { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/shop/(.*)", "destination": "/index.html" }
+    { "source": "/shop/(.*)", "destination": "/index.html" },
+    { "source": "/(billing|orders|stock|udhaar|settings)", "destination": "/index.html" }
   ]
 }

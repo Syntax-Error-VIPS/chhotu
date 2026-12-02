@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, X, ShoppingCart, Minus, Plus, Trash2, ScanBarcode, QrCode, UserPlus, PauseCircle } from 'lucide-react';
 import { PRODUCT_CATEGORIES, getItemMeta } from '../data/mockData';
 import { BarcodeScannerModal, SkuBadge } from './PosVisuals';
@@ -51,7 +51,7 @@ export default function BillingTab({
   const [promptCustPhone, setPromptCustPhone] = useState('');
   const [tenderedInput, setTenderedInput] = useState('');
 
-  React.useEffect(() => {
+  useEffect(() => {
     const matched = customers.find(c => c.name === orderCustomer);
     setCustomerPhoneInput(matched?.phone && matched.phone !== 'N/A' ? matched.phone : '');
   }, [orderCustomer, customers]);
@@ -100,15 +100,12 @@ export default function BillingTab({
     : (paymentMode === 'udhaar' ? 0 : grandTotal);
   const udhaarPortion = Number(Math.max(0, grandTotal - paidNow).toFixed(2));
 
-  const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
-  const inputBg = isDarkMode ? 'bg-slate-950 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900';
-
   const handleDetectedBarcode = (code) => {
     const clean = String(code || '').trim();
     const match = products.find(p => p.barcode === clean);
     if (match) {
       addToCart(match);
-      onNotify?.(`Added ${match.name} via barcode`);
+      onNotify?.(`Added ${match.name}`);
     } else {
       setInventorySearch(clean);
       onNotify?.(`No SKU matched barcode ${clean}`);
@@ -123,7 +120,7 @@ export default function BillingTab({
       e.preventDefault();
       addToCart(exactHit);
       setInventorySearch('');
-      onNotify?.(`Added ${exactHit.name} to bill`);
+      onNotify?.(`Added ${exactHit.name}`);
     }
   };
 
@@ -158,119 +155,125 @@ export default function BillingTab({
     : 0;
 
   const renderCartPanel = () => (
-    <div className={`p-5 border rounded-2xl space-y-4 ${cardBg} shadow-sm`}>
-      <div className="flex items-center justify-between pb-2 border-b border-slate-500/15 gap-2">
-        <span className="text-sm font-bold flex items-center gap-2">
-          <ShoppingCart className="w-4 h-4 text-teal-600" />
-          Current Bill {cart.length > 0 ? `(${cartCount})` : ''}
+    <div className="ui-surface rounded-xl flex flex-col lg:h-full overflow-hidden">
+      {/* Receipt Header */}
+      <div className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-bold flex items-center gap-2">
+          <ShoppingCart className="w-3.5 h-3.5 text-brand-600" />
+          {uiLabels.currentBill || 'Current Bill'} {cart.length > 0 ? `(${cartCount})` : ''}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {cart.length > 0 && onHoldCurrentBill && (
             <button
               type="button"
               onClick={onHoldCurrentBill}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 hover:underline"
               title="Park this bill to serve another customer"
             >
-              <PauseCircle className="w-3.5 h-3.5" /> Hold
+              <PauseCircle className="w-3.5 h-3.5" /> {uiLabels.holdBill || 'Hold'}
             </button>
           )}
           {cart.length > 0 && (
             <button
               onClick={() => { setCart([]); setTenderedInput(''); }}
-              className="text-xs font-semibold text-red-600 hover:underline"
+              className="text-xs font-medium text-red-600 hover:underline"
             >
-              Clear All
+              {uiLabels.clearAll || 'Clear'}
             </button>
           )}
         </div>
       </div>
 
       {heldBills.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="px-4 py-2 border-b border-hairline bg-elevated/50 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
           {heldBills.map((hb, idx) => (
             <button
               key={hb.id}
               type="button"
               onClick={() => onResumeHeldBill?.(hb.id)}
-              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap ${isDarkMode ? 'border-amber-500/30 bg-amber-500/10 text-amber-300' : 'border-amber-300 bg-amber-50 text-amber-800'}`}
+              className="px-2.5 py-1 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap"
             >
-              Resume Hold #{idx + 1} ({hb.cart.length})
+              Hold #{idx + 1} ({hb.cart.length})
             </button>
           ))}
         </div>
       )}
 
       {cart.length === 0 ? (
-        <div className="py-8 text-center space-y-1.5">
-          <p className="text-sm font-semibold text-slate-500">Bill is empty</p>
-          <p className="text-xs text-slate-400">Tap + on an item, scan a barcode, or add a custom item.</p>
+        <div className="flex-1 flex flex-col items-center justify-center py-12 px-6 text-center space-y-1">
+          <ShoppingCart className="w-7 h-7 text-zinc-300 dark:text-zinc-600 mb-1" />
+          <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            {uiLabels.emptyBill || 'Tap an item or scan barcode to start billing.'}
+          </p>
         </div>
       ) : (
         <>
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+          {/* Independent Scrolling Line Items */}
+          <div className="flex-1 overflow-y-auto divide-y divide-hairline">
             {cart.map(item => (
-              <div key={item.id} className={`flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs ${isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                  <SkuBadge name={item.name} imageUrl={item.image_url} />
+              <div key={item.id} className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-elevated/40">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <SkuBadge name={item.name} imageUrl={item.image_url} category={item.category} />
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{item.name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs font-semibold truncate">{item.name}</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 numeral">
                       ₹{item.price} × {item.qty} {item.unit}
                       {Number(item.gst_rate) > 0 ? ` • ${item.gst_rate}% GST` : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-sm font-bold tabular-nums mr-1">₹{Number((item.price * item.qty).toFixed(2))}</span>
+                  <span className="text-xs font-bold numeral mr-1.5">₹{Number((item.price * item.qty).toFixed(2))}</span>
                   <button
                     onClick={() => updateCartQty(item.id, -1)}
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-white border border-slate-200 text-slate-700'}`}
+                    className="w-7 h-7 rounded-md border border-hairline bg-surface flex items-center justify-center hover:bg-elevated"
                     aria-label={`Decrease ${item.name}`}
                   >
-                    <Minus className="w-3.5 h-3.5" />
+                    <Minus className="w-3 h-3" />
                   </button>
-                  <span className="w-5 text-center text-xs font-bold tabular-nums">{item.qty}</span>
+                  <span className="w-5 text-center text-xs font-semibold numeral">{item.qty}</span>
                   <button
                     onClick={() => updateCartQty(item.id, 1)}
                     disabled={item.qty >= item.stock}
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-40 ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-white border border-slate-200 text-slate-700'}`}
+                    className="w-7 h-7 rounded-md border border-hairline bg-surface flex items-center justify-center hover:bg-elevated disabled:opacity-40"
                     aria-label={`Increase ${item.name}`}
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3 h-3" />
                   </button>
                   <button
                     onClick={() => removeFromCart(item.id)}
-                    className="p-2 text-slate-400 hover:text-red-500 transition-colors"
+                    className="p-1.5 text-zinc-400 hover:text-red-500 transition-colors"
                     aria-label={`Remove ${item.name}`}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min="0"
-                step="0.5"
-                placeholder="Discount"
-                value={discountInput}
-                onChange={(e) => setDiscountInput(e.target.value)}
-                className={`w-full px-3 py-2 text-xs rounded-xl border ${inputBg}`}
-              />
-              <button
-                type="button"
-                onClick={() => setDiscountMode(discountMode === 'flat' ? 'pct' : 'flat')}
-                className={`px-3 py-2 rounded-xl border text-xs font-bold shrink-0 ${isDarkMode ? 'border-slate-700 bg-slate-800' : 'border-slate-300 bg-white'}`}
-              >
-                {discountMode === 'flat' ? '₹' : '%'}
-              </button>
-            </div>
-            <div className="flex items-center gap-1">
+          {/* Pinned Bottom Totals + Payment Keypad Area */}
+          <div className="border-t border-hairline p-4 space-y-3 bg-surface shrink-0">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.5"
+                  placeholder="Discount"
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  className="ui-input w-full !h-8 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDiscountMode(discountMode === 'flat' ? 'pct' : 'flat')}
+                  className="h-8 px-2.5 rounded-lg border border-hairline bg-elevated text-xs font-semibold shrink-0"
+                >
+                  {discountMode === 'flat' ? '₹' : '%'}
+                </button>
+              </div>
               <select
                 value={gstMode === 'item' ? 'item' : String(gstRate)}
                 onChange={(e) => {
@@ -280,7 +283,7 @@ export default function BillingTab({
                     setGstRate(Number(e.target.value));
                   }
                 }}
-                className={`w-full px-3 py-2 text-xs rounded-xl border font-medium ${inputBg}`}
+                className="ui-input !h-8 text-xs font-medium w-full"
               >
                 <option value="0">GST 0%</option>
                 <option value="5">Bill GST 5%</option>
@@ -289,228 +292,234 @@ export default function BillingTab({
                 <option value="item">Item-wise Slabs</option>
               </select>
             </div>
-          </div>
 
-          <div className="text-xs space-y-1.5 pt-2 border-t border-slate-500/15">
-            <div className="flex justify-between text-slate-500"><span>Subtotal</span><span className="tabular-nums font-medium">₹{subtotal}</span></div>
-            {discountAmount > 0 && <div className="flex justify-between text-emerald-600"><span>Discount</span><span className="tabular-nums font-medium">-₹{discountAmount}</span></div>}
-            {gstAmount > 0 && (
-              <div className="flex justify-between text-slate-500">
-                <span>{gstMode === 'item' ? 'Item-wise GST' : `GST (${gstRate}%)`}</span>
-                <span className="tabular-nums font-medium">+₹{gstAmount}</span>
+            <div className="text-xs space-y-1 pt-2 border-t border-hairline">
+              <div className="flex justify-between text-zinc-500 dark:text-zinc-400"><span>Subtotal</span><span className="numeral font-medium">₹{subtotal}</span></div>
+              {discountAmount > 0 && <div className="flex justify-between text-emerald-600"><span>Discount</span><span className="numeral font-medium">-₹{discountAmount}</span></div>}
+              {gstAmount > 0 && (
+                <div className="flex justify-between text-zinc-500 dark:text-zinc-400">
+                  <span>{gstMode === 'item' ? 'Item GST' : `GST (${gstRate}%)`}</span>
+                  <span className="numeral font-medium">+₹{gstAmount}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-baseline font-bold text-base pt-1.5 border-t border-hairline">
+                <span>{uiLabels.grandTotal || 'Grand Total'}</span>
+                <span className="numeral text-lg">₹{grandTotal}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {[
+                { id: 'cash', label: 'Cash', activeCls: 'bg-brand-700 text-white border-brand-700' },
+                { id: 'upi', label: 'UPI QR', activeCls: 'bg-sky-700 text-white border-sky-700' },
+                { id: 'udhaar', label: 'Udhaar', activeCls: 'bg-red-600 text-white border-red-600' },
+                { id: 'split', label: 'Split', activeCls: 'bg-amber-600 text-white border-amber-600' }
+              ].map(mode => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    setPaymentMode(mode.id);
+                    if ((mode.id === 'udhaar' || mode.id === 'split') && orderCustomer === 'Cash Customer' && customers.length > 0) {
+                      setOrderCustomer(customers[0].name);
+                    }
+                    if (mode.id === 'split') {
+                      setSplitCashAmount(String(Math.round(grandTotal / 2)));
+                    }
+                  }}
+                  className={`h-9 rounded-lg text-xs font-semibold border transition-colors ${
+                    paymentMode === mode.id
+                      ? mode.activeCls
+                      : 'bg-surface border-hairline text-zinc-600 dark:text-zinc-300 hover:bg-elevated'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+
+            {paymentMode === 'split' && (
+              <div className="p-2.5 rounded-lg border border-hairline bg-elevated/60 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-medium">Paid Cash / UPI (₹)</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    max={grandTotal}
+                    step="1"
+                    value={splitCashAmount}
+                    onChange={(e) => setSplitCashAmount(e.target.value)}
+                    className="ui-input w-24 !h-7 text-right font-semibold numeral"
+                  />
+                </div>
+                <div className="flex justify-between text-red-600 font-semibold numeral">
+                  <span>To Udhaar:</span>
+                  <span>₹{udhaarPortion}</span>
+                </div>
               </div>
             )}
-            <div className="flex justify-between font-extrabold text-base pt-1.5 border-t border-slate-500/15">
-              <span>Grand Total</span>
-              <span className="tabular-nums">₹{grandTotal}</span>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
-            {[
-              { id: 'cash', label: 'Cash', activeCls: 'bg-teal-700 text-white border-teal-700' },
-              { id: 'upi', label: 'UPI QR', activeCls: 'bg-sky-700 text-white border-sky-700' },
-              { id: 'udhaar', label: 'Udhaar', activeCls: 'bg-red-600 text-white border-red-600' },
-              { id: 'split', label: 'Split', activeCls: 'bg-amber-600 text-white border-amber-600' }
-            ].map(mode => (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => {
-                  setPaymentMode(mode.id);
-                  if ((mode.id === 'udhaar' || mode.id === 'split') && orderCustomer === 'Cash Customer' && customers.length > 0) {
-                    setOrderCustomer(customers[0].name);
-                  }
-                  if (mode.id === 'split') {
-                    setSplitCashAmount(String(Math.round(grandTotal / 2)));
-                  }
-                }}
-                className={`min-h-[40px] py-2 rounded-xl text-xs font-bold border transition-all ${
-                  paymentMode === mode.id
-                    ? mode.activeCls
-                    : (isDarkMode ? 'bg-slate-950 text-slate-400 border-slate-700' : 'bg-white text-slate-600 border-slate-300')
-                }`}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-
-          {paymentMode === 'split' && (
-            <div className={`p-3 rounded-xl border text-xs space-y-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-amber-50/70 border-amber-200'}`}>
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-semibold">Paid Cash / UPI (₹)</label>
-                <input
-                  type="number"
-                  min="0"
-                  max={grandTotal}
-                  step="1"
-                  value={splitCashAmount}
-                  onChange={(e) => setSplitCashAmount(e.target.value)}
-                  className={`w-28 px-2.5 py-1.5 rounded-lg border text-right font-bold ${inputBg}`}
-                />
-              </div>
-              <div className="flex justify-between text-red-600 font-semibold">
-                <span>Remaining to Udhaar:</span>
-                <span>₹{udhaarPortion}</span>
-              </div>
-            </div>
-          )}
-
-          {paymentMode === 'cash' && grandTotal > 0 && (
-            <div className={`p-3 rounded-xl border text-xs space-y-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-semibold text-slate-500">Cash Tendered (₹)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="1"
-                  placeholder={String(grandTotal)}
-                  value={tenderedInput}
-                  onChange={(e) => setTenderedInput(e.target.value)}
-                  className={`w-28 px-2.5 py-1.5 rounded-lg border text-right font-bold ${inputBg}`}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex gap-1">
-                  {[grandTotal, 100, 200, 500].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map(amt => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setTenderedInput(String(amt))}
-                      className={`px-2 py-1 rounded border text-[11px] font-semibold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 bg-white hover:bg-slate-100'}`}
-                    >
-                      {amt === grandTotal ? 'Exact' : `₹${amt}`}
-                    </button>
-                  ))}
+            {paymentMode === 'cash' && grandTotal > 0 && (
+              <div className="p-2.5 rounded-lg border border-hairline bg-elevated/60 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-medium text-zinc-500 dark:text-zinc-400">{uiLabels.cashTendered || 'Cash Received (₹)'}</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step="1"
+                    placeholder={String(grandTotal)}
+                    value={tenderedInput}
+                    onChange={(e) => setTenderedInput(e.target.value)}
+                    className="ui-input w-24 !h-7 text-right font-semibold numeral"
+                  />
                 </div>
-                <span className={`font-bold ${changeReturned > 0 ? 'text-emerald-600' : 'text-slate-500'}`}>
-                  Change: ₹{changeReturned}
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex gap-1">
+                    {[grandTotal, 100, 200, 500].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map(amt => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setTenderedInput(String(amt))}
+                        className="px-2 py-0.5 rounded border border-hairline bg-surface text-[11px] font-medium hover:bg-elevated numeral"
+                      >
+                        {amt === grandTotal ? 'Exact' : `₹${amt}`}
+                      </button>
+                    ))}
+                  </div>
+                  <span className={`font-semibold numeral ${changeReturned > 0 ? 'text-emerald-600' : 'text-zinc-500'}`}>
+                    {uiLabels.changeLabel || 'Change'}: ₹{changeReturned}
+                  </span>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {paymentMode === 'upi' && paidNow > 0 && (
-            <div className={`p-3 rounded-xl border flex items-center gap-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-sky-50 border-sky-200'}`}>
-              {isRameshShop ? (
-                <img
-                  src="/ramesh-upi-qr.jpg"
-                  alt="Ramesh Shop Payment QR"
-                  className="w-16 h-16 rounded-lg border border-slate-300 bg-white p-0.5 object-contain shrink-0"
-                />
-              ) : (
-                <QrCode className="w-8 h-8 text-sky-600 shrink-0" />
-              )}
-              <div className="min-w-0 text-xs">
-                <p className="font-bold">Collect ₹{paidNow} {isRameshShop ? 'on Store QR' : `on ${upiId}`}</p>
-                <a href={upiPayUri} className="text-sky-600 font-semibold hover:underline">
-                  {isRameshShop ? 'Customer can scan QR above or on receipt' : 'Open UPI App / Show QR on Receipt'}
-                </a>
+            {paymentMode === 'upi' && paidNow > 0 && (
+              <div className="p-2.5 rounded-lg border border-sky-500/25 bg-sky-500/5 flex items-center gap-3">
+                {isRameshShop ? (
+                  <img
+                    src="/ramesh-upi-qr.jpg"
+                    alt="Ramesh Shop Payment QR"
+                    className="w-14 h-14 rounded-md border border-hairline bg-white p-0.5 object-contain shrink-0"
+                  />
+                ) : (
+                  <QrCode className="w-7 h-7 text-sky-600 shrink-0" />
+                )}
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold numeral">Collect ₹{paidNow} {isRameshShop ? 'on Store QR' : `on ${upiId}`}</p>
+                  <a href={upiPayUri} className="text-sky-600 font-medium hover:underline">
+                    {isRameshShop ? 'Customer can scan QR or pay on receipt' : 'Open UPI App / Receipt QR'}
+                  </a>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2">
-              <select
-                value={orderCustomer}
-                onChange={(e) => setOrderCustomer(e.target.value)}
-                className={`flex-1 text-xs font-medium px-3.5 py-2.5 rounded-xl border focus:outline-none ${inputBg}`}
-              >
-                {(paymentMode === 'cash' || paymentMode === 'upi') && <option value="Cash Customer">Cash Customer</option>}
-                {customers.map(c => (
-                  <option key={c.id} value={c.name}>{c.name} ({c.phone && c.phone !== 'N/A' ? c.phone : 'No Ph'} • ₹{c.balance})</option>
-                ))}
-              </select>
-              {onQuickAddCustomer && (
-                <button
-                  type="button"
-                  onClick={() => setShowQuickCust(!showQuickCust)}
-                  className={`p-2.5 rounded-xl border text-xs font-semibold shrink-0 ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}
-                  title="Quick add customer"
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={orderCustomer}
+                  onChange={(e) => setOrderCustomer(e.target.value)}
+                  className="ui-input flex-1 !h-9 text-xs font-medium"
                 >
-                  <UserPlus className="w-4 h-4 text-teal-600" />
-                </button>
-              )}
-            </div>
-
-            <input
-              type="tel"
-              placeholder="Customer Mobile / WhatsApp No. (optional)"
-              value={customerPhoneInput}
-              onChange={(e) => setCustomerPhoneInput(e.target.value)}
-              className={`w-full text-xs px-3.5 py-2 rounded-xl border focus:outline-none ${inputBg}`}
-            />
-
-            {showQuickCust && (
-              <div className={`p-3 rounded-xl border space-y-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Customer name"
-                    value={quickCust.name}
-                    onChange={(e) => setQuickCust({ ...quickCust, name: e.target.value })}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Phone (opt)"
-                    value={quickCust.phone}
-                    onChange={(e) => setQuickCust({ ...quickCust, phone: e.target.value })}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputBg}`}
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setShowQuickCust(false)} className="text-xs text-slate-500 px-2 py-1">Cancel</button>
+                  {(paymentMode === 'cash' || paymentMode === 'upi') && <option value="Cash Customer">Cash Customer</option>}
+                  {customers.map(c => (
+                    <option key={c.id} value={c.name}>{c.name} ({c.phone && c.phone !== 'N/A' ? c.phone : 'No Ph'} • ₹{c.balance})</option>
+                  ))}
+                </select>
+                {onQuickAddCustomer && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!quickCust.name.trim()) return;
-                      onQuickAddCustomer(quickCust.name, quickCust.phone);
-                      setQuickCust({ name: '', phone: '' });
-                      setShowQuickCust(false);
-                    }}
-                    className="px-3 py-1 rounded-lg bg-teal-700 text-white text-xs font-bold"
+                    onClick={() => setShowQuickCust(!showQuickCust)}
+                    className="w-9 h-9 rounded-lg border border-hairline bg-surface flex items-center justify-center hover:bg-elevated shrink-0"
+                    title="Quick add customer"
                   >
-                    Save &amp; Select
+                    <UserPlus className="w-4 h-4 text-brand-600" />
                   </button>
-                </div>
+                )}
               </div>
-            )}
-            <button
-              onClick={async () => {
-                const digits = customerPhoneInput.replace(/\D/g, '');
-                if (digits.length < 10) {
-                  setPromptCustName(orderCustomer === 'Cash Customer' ? '' : orderCustomer);
-                  setPromptCustPhone(customerPhoneInput);
-                  setPhonePromptModal(true);
-                  return;
-                }
-                await onPlaceOrder({
-                  subtotal,
-                  discount: discountAmount,
-                  gstRate: effectiveGstRate,
-                  gstAmount,
-                  total: grandTotal,
-                  paymentMode,
-                  paidAmount: paidNow,
-                  udhaarAmount: udhaarPortion,
-                  tenderedAmount: paymentMode === 'cash' ? tenderedNum : null,
-                  changeReturned,
-                  customerName: orderCustomer,
-                  customerPhone: customerPhoneInput.trim()
-                });
-                setTenderedInput('');
-                setCustomerPhoneInput('');
-              }}
-              disabled={placingOrder}
-              className={`w-full min-h-[44px] py-3 rounded-xl text-sm font-bold text-white hover:opacity-95 active:scale-[0.99] disabled:opacity-50 transition-all shadow-sm ${
-                paymentMode === 'udhaar' ? 'bg-red-600' : paymentMode === 'split' ? 'bg-amber-600' : 'bg-teal-700'
-              }`}
-            >
-              {placingOrder ? 'Processing...' : `${uiLabels.placeOrder} • ₹${grandTotal}`}
-            </button>
+
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder={uiLabels.customerPhonePh || 'Customer mobile / WhatsApp (optional)'}
+                value={customerPhoneInput}
+                onChange={(e) => setCustomerPhoneInput(e.target.value)}
+                className="ui-input w-full !h-8 text-xs"
+              />
+
+              {showQuickCust && (
+                <div className="p-2.5 rounded-lg border border-hairline bg-elevated/60 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Customer name"
+                      value={quickCust.name}
+                      onChange={(e) => setQuickCust({ ...quickCust, name: e.target.value })}
+                      className="ui-input !h-8 text-xs"
+                    />
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      placeholder="Phone"
+                      value={quickCust.phone}
+                      onChange={(e) => setQuickCust({ ...quickCust, phone: e.target.value })}
+                      className="ui-input !h-8 text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setShowQuickCust(false)} className="text-xs text-zinc-500 px-2 py-1">{uiLabels.cancel || 'Cancel'}</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!quickCust.name.trim()) return;
+                        onQuickAddCustomer(quickCust.name, quickCust.phone);
+                        setQuickCust({ name: '', phone: '' });
+                        setShowQuickCust(false);
+                      }}
+                      className="px-3 py-1 rounded-md bg-brand-700 text-white text-xs font-semibold"
+                    >
+                      {uiLabels.save || 'Save'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                onClick={async () => {
+                  const digits = customerPhoneInput.replace(/\D/g, '');
+                  if (digits.length < 10) {
+                    setPromptCustName(orderCustomer === 'Cash Customer' ? '' : orderCustomer);
+                    setPromptCustPhone(customerPhoneInput);
+                    setPhonePromptModal(true);
+                    return;
+                  }
+                  await onPlaceOrder({
+                    subtotal,
+                    discount: discountAmount,
+                    gstRate: effectiveGstRate,
+                    gstAmount,
+                    total: grandTotal,
+                    paymentMode,
+                    paidAmount: paidNow,
+                    udhaarAmount: udhaarPortion,
+                    tenderedAmount: paymentMode === 'cash' ? tenderedNum : null,
+                    changeReturned,
+                    customerName: orderCustomer,
+                    customerPhone: customerPhoneInput.trim()
+                  });
+                  setTenderedInput('');
+                  setCustomerPhoneInput('');
+                }}
+                disabled={placingOrder}
+                className={`w-full h-10 rounded-lg text-xs font-semibold text-white hover:opacity-95 active:scale-[0.99] disabled:opacity-50 transition-all numeral ${
+                  paymentMode === 'udhaar' ? 'bg-red-600' : paymentMode === 'split' ? 'bg-amber-600' : 'bg-brand-700'
+                }`}
+              >
+                {placingOrder ? 'Processing...' : `${uiLabels.placeOrder} • ₹${grandTotal}`}
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -518,72 +527,81 @@ export default function BillingTab({
   );
 
   return (
-    <div className="lg:grid lg:grid-cols-12 lg:gap-6 space-y-5 lg:space-y-0">
-      <div className="lg:col-span-7 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-            {uiLabels.inventoryList} ({filteredProducts.length}/{products.length})
+    <div className="lg:grid lg:grid-cols-12 lg:gap-5 lg:h-[calc(100vh-5.5rem)] space-y-4 lg:space-y-0">
+      {/* Left Independent Scrollable Catalog Pane */}
+      <div className="lg:col-span-7 flex flex-col lg:h-full min-h-0 space-y-3">
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <h2 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+            {uiLabels.inventoryList} <span className="numeral">({filteredProducts.length}/{products.length})</span>
           </h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
+              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-hairline bg-surface text-xs font-medium hover:bg-elevated transition-colors"
             >
-              <ScanBarcode className="w-4 h-4 text-teal-600" />
-              Scan Barcode
+              <ScanBarcode className="w-3.5 h-3.5 text-brand-600" />
+              {uiLabels.scanBarcode || 'Scan Barcode'}
             </button>
             <button
               type="button"
               onClick={() => setShowCustomForm(!showCustomForm)}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800"
+              className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 transition-colors"
             >
-              + Custom Item
+              {uiLabels.customItem || '+ Custom Item'}
             </button>
           </div>
         </div>
 
         {showCustomForm && (
-          <form onSubmit={handleAddCustomItem} className={`p-4 border rounded-xl grid grid-cols-1 sm:grid-cols-4 gap-2 ${cardBg}`}>
+          <form onSubmit={handleAddCustomItem} className="ui-surface p-3 rounded-xl grid grid-cols-1 sm:grid-cols-4 gap-2 shrink-0">
             <input
               type="text"
               placeholder="Item name (e.g. Chana)"
               value={customItem.name}
               onChange={(e) => setCustomItem({ ...customItem, name: e.target.value })}
-              className={`sm:col-span-2 px-3 py-2 text-xs rounded-xl border ${inputBg}`}
+              className="ui-input sm:col-span-2"
               required
             />
             <input
               type="number"
+              inputMode="decimal"
               min="1"
               step="0.5"
               placeholder="Price (₹)"
               value={customItem.price}
               onChange={(e) => setCustomItem({ ...customItem, price: e.target.value })}
-              className={`px-3 py-2 text-xs rounded-xl border ${inputBg}`}
+              className="ui-input"
               required
             />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">
-              Add to Bill
-            </button>
+            <div className="flex gap-1.5">
+              <select
+                value={customItem.gst_rate}
+                onChange={(e) => setCustomItem({ ...customItem, gst_rate: e.target.value })}
+                className="ui-input w-20 text-xs"
+              >
+                <option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option>
+              </select>
+              <button type="submit" className="flex-1 h-[38px] rounded-lg bg-brand-700 text-white text-xs font-semibold">Add</button>
+            </div>
           </form>
         )}
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div className="relative shrink-0">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             ref={searchInputRef}
             type="text"
+            placeholder={uiLabels.searchPlaceholder}
             value={inventorySearch}
             onChange={(e) => setInventorySearch(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            placeholder={`${uiLabels.searchPlaceholder} (Press / to focus, Enter to add exact match)`}
-            className={`w-full pl-10 pr-10 py-3 border rounded-xl text-sm focus:outline-none focus:border-teal-600 transition-all ${inputBg}`}
+            className="ui-input w-full !pl-9 !pr-9"
           />
           {inventorySearch && (
             <button
               onClick={() => setInventorySearch('')}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
               aria-label="Clear search"
             >
               <X className="w-4 h-4" />
@@ -591,17 +609,17 @@ export default function BillingTab({
           )}
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 shrink-0">
           {[...PRODUCT_CATEGORIES, 'Low Stock'].map(cat => {
             const active = selectedCategory === cat;
             return (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap border transition-all ${
+                className={`px-3 h-7 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
                   active
-                    ? (cat === 'Low Stock' ? 'bg-red-600 text-white border-red-600' : 'bg-teal-700 text-white border-teal-700')
-                    : (isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300')
+                    ? (cat === 'Low Stock' ? 'bg-red-600 text-white border-red-600' : 'bg-brand-700 text-white border-brand-700')
+                    : 'bg-surface border-hairline text-zinc-600 dark:text-zinc-300 hover:bg-elevated'
                 }`}
               >
                 {cat}
@@ -612,64 +630,79 @@ export default function BillingTab({
 
         <div className="lg:hidden">{renderCartPanel()}</div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[540px] overflow-y-auto pr-1">
+        {/* High-Density Product List/Grid */}
+        <div className="flex-1 overflow-y-auto pr-0.5">
           {filteredProducts.length === 0 ? (
-            <div className={`col-span-full p-8 border border-dashed rounded-xl text-center text-sm text-slate-500 ${cardBg}`}>
-              No matching products found. Use Custom Item above or clear your filter.
+            <div className="ui-surface p-8 rounded-xl text-center text-xs text-zinc-500">
+              No matching SKUs. Use Custom Item above or clear filter.
             </div>
-          ) : filteredProducts.map(p => {
-            const inCart = cart.find(c => c.id === p.id);
-            const outOfStock = Number(p.stock) <= 0;
-            const lowStock = Number(p.stock) < 10;
-            return (
-              <div key={p.id} className={`p-3.5 border rounded-xl flex justify-between items-center transition-all ${cardBg}`}>
-                <div className="flex items-center gap-3 min-w-0 pr-2">
-                  <SkuBadge name={p.name} imageUrl={p.image_url} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{p.name}</p>
-                    <p className="text-xs text-slate-500 truncate">
-                      ₹{p.price}/{p.unit} • <span className={lowStock ? 'text-red-500 font-semibold' : ''}>{p.stock} left</span>
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {inCart && (
-                    <span className="px-2 py-0.5 rounded-md bg-teal-600/15 text-teal-700 dark:text-teal-300 text-xs font-bold tabular-nums">
-                      ×{inCart.qty}
-                    </span>
-                  )}
-                  <button
-                    onClick={() => addToCart(p)}
-                    disabled={outOfStock}
-                    className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all disabled:opacity-40 ${
-                      inCart
-                        ? 'bg-teal-700 text-white hover:bg-teal-800'
-                        : (isDarkMode ? 'bg-slate-800 text-slate-100 hover:bg-teal-700' : 'bg-slate-100 text-slate-800 hover:bg-teal-700 hover:text-white')
-                    }`}
+          ) : (
+            <div className="ui-surface rounded-xl divide-y divide-hairline overflow-hidden">
+              {filteredProducts.map(p => {
+                const inCart = cart.find(c => c.id === p.id);
+                const outOfStock = Number(p.stock) <= 0;
+                const lowStock = Number(p.stock) < 10;
+                return (
+                  <div
+                    key={p.id}
+                    className="px-3.5 py-2.5 flex justify-between items-center gap-3 hover:bg-elevated/40 transition-colors"
                   >
-                    {outOfStock ? 'Out' : '+ Add'}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SkuBadge name={p.name} imageUrl={p.image_url} category={p.category} />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">{p.name}</p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 numeral truncate">
+                          ₹{p.price}/{p.unit} • <span className={lowStock ? 'text-red-500 font-semibold' : ''}>{p.stock} left</span>
+                          {Number(p.gst_rate) > 0 ? ` • ${p.gst_rate}% GST` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {inCart && (
+                        <span className="px-2 py-0.5 rounded bg-brand-700/10 text-brand-700 dark:text-teal-300 text-xs font-semibold numeral">
+                          ×{inCart.qty}
+                        </span>
+                      )}
+                      <button
+                        onClick={() => addToCart(p)}
+                        disabled={outOfStock}
+                        className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-40 ${
+                          inCart
+                            ? 'bg-brand-700 text-white hover:bg-brand-800'
+                            : 'border border-hairline bg-surface hover:bg-brand-700 hover:text-white hover:border-brand-700'
+                        }`}
+                      >
+                        {outOfStock ? 'Out' : '+ Add'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="hidden lg:block lg:col-span-5 lg:sticky lg:top-6 h-fit">
+      {/* Right Full-Height Pinned Bill Rail */}
+      <div className="hidden lg:block lg:col-span-5 lg:h-full min-h-0">
         {renderCartPanel()}
       </div>
 
       <BarcodeScannerModal
         open={scannerOpen}
-        isDarkMode={isDarkMode}
         onClose={() => setScannerOpen(false)}
         onDetected={handleDetectedBarcode}
       />
 
       {phonePromptModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhonePromptModal(false)}
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
               const finalName = promptCustName.trim() || orderCustomer || 'Cash Customer';
@@ -692,33 +725,36 @@ export default function BillingTab({
               setTenderedInput('');
               setCustomerPhoneInput('');
             }}
-            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${cardBg}`}
+            className="w-full max-w-sm ui-surface rounded-xl p-5 space-y-4 shadow-2xl modal-enter"
           >
-            <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
-              <h3 className="text-sm font-extrabold">Customer Number for Bill</h3>
-              <button type="button" onClick={() => setPhonePromptModal(false)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+            <div className="flex items-center justify-between border-b border-hairline pb-3">
+              <h3 className="text-sm font-bold">Customer Number Before Billing</h3>
+              <button type="button" onClick={() => setPhonePromptModal(false)} className="p-1 text-zinc-400 hover:text-zinc-600"><X className="w-4 h-4" /></button>
             </div>
-            <p className="text-xs text-slate-500">Ask the customer&apos;s mobile number for WhatsApp e-bill &amp; records.</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">Ask customer&apos;s mobile number for WhatsApp bill &amp; records.</p>
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-slate-500 block mb-1">Customer Name</label>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 block mb-1">Customer Name</label>
                 <input
                   type="text"
+                  autoComplete="name"
                   placeholder="Customer Name (optional)"
                   value={promptCustName}
                   onChange={(e) => setPromptCustName(e.target.value)}
-                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${inputBg}`}
+                  className="ui-input w-full"
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-500 block mb-1">Mobile / WhatsApp Number</label>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 block mb-1">Mobile / WhatsApp Number</label>
                 <input
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   autoFocus
                   placeholder="10-digit WhatsApp / Mobile number"
                   value={promptCustPhone}
                   onChange={(e) => setPromptCustPhone(e.target.value)}
-                  className={`w-full px-3.5 py-2.5 text-sm border rounded-xl ${inputBg}`}
+                  className="ui-input w-full"
                 />
               </div>
             </div>
@@ -745,11 +781,11 @@ export default function BillingTab({
                   setTenderedInput('');
                   setCustomerPhoneInput('');
                 }}
-                className="flex-1 py-2.5 rounded-xl border border-slate-500/25 text-xs font-bold"
+                className="flex-1 h-9 rounded-lg border border-hairline text-xs font-medium hover:bg-elevated"
               >
                 Skip Number
               </button>
-              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">
+              <button type="submit" className="flex-1 h-9 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                 Save &amp; Generate Bill
               </button>
             </div>

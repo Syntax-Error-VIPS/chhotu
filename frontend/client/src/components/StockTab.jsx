@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  Download, Plus, Edit3, Check, X, Upload, Truck, Sparkles, AlertOctagon, Building2, Barcode, Printer
+  Download, Plus, Edit3, Check, X, Upload, Truck, Sparkles,
+  AlertOctagon, Building2, Barcode, Printer, ChevronDown, MoreHorizontal
 } from 'lucide-react';
 import { PRODUCT_CATEGORIES, getItemMeta, daysUntil } from '../data/mockData';
 import { triggerDownload } from '../utils/exportBill';
@@ -24,6 +25,7 @@ export default function StockTab({
   onAdjustStock
 }) {
   const [activePanel, setActivePanel] = useState(null); // null | 'add' | 'purchase' | 'csv' | 'suppliers' | 'adjust'
+  const [moreOpen, setMoreOpen] = useState(false);
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [newProd, setNewProd] = useState({
     name: '', hindi_name: '', price: '', cost_price: '', mrp: '', wholesale_price: '', unit: 'kg',
@@ -42,6 +44,8 @@ export default function StockTab({
   });
   const [filterCat, setFilterCat] = useState(initialFilter);
 
+  const moreMenuRef = useRef(null);
+
   useEffect(() => {
     setFilterCat(initialFilter);
   }, [initialFilter]);
@@ -50,10 +54,26 @@ export default function StockTab({
     if (activePanel === 'suppliers') onRefreshSuppliers?.();
   }, [activePanel]);
 
-  const cardBg = isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200';
-  const inputCls = isDarkMode
-    ? 'w-full px-3 py-2 text-xs border border-slate-700 bg-slate-950 text-slate-100 rounded-xl focus:outline-none focus:border-teal-500'
-    : 'w-full px-3 py-2 text-xs border border-slate-300 bg-white text-slate-900 rounded-xl focus:outline-none focus:border-teal-600';
+  useEffect(() => {
+    const onPointerDown = (e) => {
+      if (moreOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (editingProd) setEditingProd(null);
+      else if (showBarcodeModal) setShowBarcodeModal(false);
+      else if (moreOpen) setMoreOpen(false);
+      else if (activePanel) setActivePanel(null);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreOpen, editingProd, showBarcodeModal, activePanel]);
 
   const filtered = products.filter(p => {
     const cat = p.category || getItemMeta(p.name).category;
@@ -195,76 +215,104 @@ export default function StockTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h2 className="text-sm font-bold">{uiLabels.currentStock}</h2>
-          <p className="text-xs text-slate-500">Showing {filtered.length} of {products.length} SKUs</p>
+          <p className="text-xs text-slate-500 numeral">Showing {filtered.length} of {products.length} SKUs</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setActivePanel(activePanel === 'add' ? null : 'add')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-teal-700 text-white hover:bg-teal-800 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-brand-700 text-white hover:bg-brand-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
             {uiLabels.addProduct}
           </button>
           <button
+            type="button"
             onClick={() => setActivePanel(activePanel === 'purchase' ? null : 'purchase')}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-hairline bg-surface hover:bg-canvas transition-colors"
           >
-            <Truck className="w-4 h-4 text-teal-600" />
-            Purchase In
+            <Truck className="w-4 h-4 text-brand-700 dark:text-teal-400" />
+            {uiLabels.purchaseIn || 'Purchase In'}
           </button>
-          <button
-            onClick={() => setActivePanel(activePanel === 'suppliers' ? null : 'suppliers')}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-          >
-            <Building2 className="w-4 h-4 text-teal-600" />
-            Suppliers
-          </button>
-          <button
-            onClick={() => setActivePanel(activePanel === 'adjust' ? null : 'adjust')}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-          >
-            <AlertOctagon className="w-4 h-4 text-amber-600" />
-            Wastage
-          </button>
-          <button
-            onClick={() => setActivePanel(activePanel === 'csv' ? null : 'csv')}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-          >
-            <Upload className="w-4 h-4 text-teal-600" />
-            CSV
-          </button>
-          <button
-            onClick={() => setShowBarcodeModal(true)}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-          >
-            <Barcode className="w-4 h-4" />
-            Labels
-          </button>
-          <button
-            onClick={onDownloadInventoryPdf}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition-colors ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}
-          >
-            <Download className="w-4 h-4" />
-            PDF
-          </button>
+
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreOpen(o => !o)}
+              aria-expanded={moreOpen}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-hairline bg-surface hover:bg-canvas transition-colors"
+            >
+              <MoreHorizontal className="w-4 h-4 text-slate-500" />
+              <span>{uiLabels.moreTools || 'More'}</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {moreOpen && (
+              <div className="absolute right-0 mt-1.5 w-52 ui-surface shadow-lg z-30 py-1.5 modal-enter">
+                <button
+                  type="button"
+                  onClick={() => { setActivePanel(activePanel === 'suppliers' ? null : 'suppliers'); setMoreOpen(false); }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 hover:bg-canvas"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-brand-700 dark:text-teal-400" />
+                  <span>{uiLabels.suppliersLabel || 'Suppliers Khata'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setActivePanel(activePanel === 'adjust' ? null : 'adjust'); setMoreOpen(false); }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 hover:bg-canvas"
+                >
+                  <AlertOctagon className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{uiLabels.wastageLabel || 'Wastage & Recount'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setActivePanel(activePanel === 'csv' ? null : 'csv'); setMoreOpen(false); }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 hover:bg-canvas"
+                >
+                  <Upload className="w-3.5 h-3.5 text-brand-700 dark:text-teal-400" />
+                  <span>CSV Import</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowBarcodeModal(true); setMoreOpen(false); }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 hover:bg-canvas"
+                >
+                  <Barcode className="w-3.5 h-3.5 text-slate-500" />
+                  <span>{uiLabels.printLabels || 'Barcode Labels'}</span>
+                </button>
+                <div className="my-1 border-t border-hairline" />
+                <button
+                  type="button"
+                  onClick={() => { onDownloadInventoryPdf?.(); setMoreOpen(false); }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 hover:bg-canvas"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Inventory PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {[...PRODUCT_CATEGORIES, 'Low Stock', 'Expiring'].map(cat => {
           const active = filterCat === cat;
           return (
             <button
               key={cat}
+              type="button"
               onClick={() => setFilterCat(cat)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap border transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors ${
                 active
-                  ? (cat === 'Low Stock' || cat === 'Expiring' ? 'bg-red-600 text-white border-red-600' : 'bg-teal-700 text-white border-teal-700')
-                  : (isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300')
+                  ? (cat === 'Low Stock' || cat === 'Expiring' ? 'bg-red-600 text-white border-red-600' : 'bg-brand-700 text-white border-brand-700')
+                  : 'bg-surface border-hairline text-slate-600 dark:text-slate-300 hover:bg-canvas'
               }`}
             >
               {cat}
@@ -274,88 +322,96 @@ export default function StockTab({
       </div>
 
       {activePanel === 'add' && (
-        <form onSubmit={handleCreate} className={`p-5 border rounded-2xl space-y-3 ${cardBg}`}>
-          <h3 className="text-sm font-bold">Add New Catalog Item</h3>
+        <form onSubmit={handleCreate} className="ui-surface p-4 sm:p-5 space-y-3 modal-enter">
+          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+            <h3 className="text-sm font-bold">Add New Catalog Item</h3>
+            <button type="button" onClick={() => setActivePanel(null)} className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
+              {uiLabels.cancel || 'Cancel'}
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input type="text" placeholder="Item Name (e.g. Desi Ghee)" value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value })} className={inputCls} required />
-            <input type="text" placeholder="Hindi Name (optional)" value={newProd.hindi_name} onChange={(e) => setNewProd({ ...newProd, hindi_name: e.target.value })} className={inputCls} />
-            <input type="url" placeholder="Product Image URL (optional)" value={newProd.image_url} onChange={(e) => setNewProd({ ...newProd, image_url: e.target.value })} className={inputCls} />
+            <input type="text" placeholder="Item Name (e.g. Desi Ghee)" value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value })} className="ui-input" required />
+            <input type="text" placeholder="Hindi Name (optional)" value={newProd.hindi_name} onChange={(e) => setNewProd({ ...newProd, hindi_name: e.target.value })} className="ui-input" />
+            <input type="url" placeholder="Product Image URL (optional)" value={newProd.image_url} onChange={(e) => setNewProd({ ...newProd, image_url: e.target.value })} className="ui-input" />
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <input type="number" min="1" step="0.01" placeholder="Sell Price (₹)" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className={inputCls} required />
-            <input type="number" min="0" step="0.01" placeholder="Cost Price (₹)" value={newProd.cost_price} onChange={(e) => setNewProd({ ...newProd, cost_price: e.target.value })} className={inputCls} />
-            <input type="number" min="0" step="0.01" placeholder="MRP (₹ opt)" value={newProd.mrp} onChange={(e) => setNewProd({ ...newProd, mrp: e.target.value })} className={inputCls} />
-            <select value={newProd.unit} onChange={(e) => setNewProd({ ...newProd, unit: e.target.value })} className={inputCls}>
+            <input type="number" inputMode="decimal" min="1" step="0.01" placeholder="Sell Price (₹)" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="ui-input numeral" required />
+            <input type="number" inputMode="decimal" min="0" step="0.01" placeholder="Cost Price (₹)" value={newProd.cost_price} onChange={(e) => setNewProd({ ...newProd, cost_price: e.target.value })} className="ui-input numeral" />
+            <input type="number" inputMode="decimal" min="0" step="0.01" placeholder="MRP (₹ opt)" value={newProd.mrp} onChange={(e) => setNewProd({ ...newProd, mrp: e.target.value })} className="ui-input numeral" />
+            <select value={newProd.unit} onChange={(e) => setNewProd({ ...newProd, unit: e.target.value })} className="ui-input">
               <option value="kg">kg</option><option value="packet">packet</option><option value="litre">litre</option><option value="piece">piece</option><option value="bottle">bottle</option>
             </select>
-            <input type="number" min="0" step="0.1" placeholder="Opening Stock" value={newProd.stock} onChange={(e) => setNewProd({ ...newProd, stock: e.target.value })} className={inputCls} required />
+            <input type="number" inputMode="decimal" min="0" step="0.1" placeholder="Opening Stock" value={newProd.stock} onChange={(e) => setNewProd({ ...newProd, stock: e.target.value })} className="ui-input numeral" required />
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <select value={newProd.category} onChange={(e) => setNewProd({ ...newProd, category: e.target.value })} className={inputCls}>
+            <select value={newProd.category} onChange={(e) => setNewProd({ ...newProd, category: e.target.value })} className="ui-input">
               {PRODUCT_CATEGORIES.filter(c => c !== 'All').map(c => <option key={c} value={c}>{c}</option>)}
             </select>
-            <select value={newProd.gst_rate} onChange={(e) => setNewProd({ ...newProd, gst_rate: e.target.value })} className={inputCls}>
+            <select value={newProd.gst_rate} onChange={(e) => setNewProd({ ...newProd, gst_rate: e.target.value })} className="ui-input">
               <option value="0">GST 0%</option><option value="5">GST 5%</option><option value="12">GST 12%</option><option value="18">GST 18%</option>
             </select>
-            <input type="text" placeholder="HSN Code" value={newProd.hsn_code} onChange={(e) => setNewProd({ ...newProd, hsn_code: e.target.value })} className={inputCls} />
-            <input type="date" value={newProd.expiry} onChange={(e) => setNewProd({ ...newProd, expiry: e.target.value })} className={inputCls} />
-            <input type="text" placeholder="Barcode (opt)" value={newProd.barcode} onChange={(e) => setNewProd({ ...newProd, barcode: e.target.value })} className={inputCls} />
+            <input type="text" inputMode="numeric" placeholder="HSN Code" value={newProd.hsn_code} onChange={(e) => setNewProd({ ...newProd, hsn_code: e.target.value })} className="ui-input font-mono" />
+            <input type="date" value={newProd.expiry} onChange={(e) => setNewProd({ ...newProd, expiry: e.target.value })} className="ui-input" />
+            <input type="text" inputMode="numeric" placeholder="Barcode (opt)" value={newProd.barcode} onChange={(e) => setNewProd({ ...newProd, barcode: e.target.value })} className="ui-input font-mono" />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">Cancel</button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800">Save Item</button>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">{uiLabels.cancel || 'Cancel'}</button>
+            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800">{uiLabels.save || 'Save'} Item</button>
           </div>
         </form>
       )}
 
       {activePanel === 'purchase' && (
-        <form onSubmit={handlePurchaseSubmit} className={`p-5 border rounded-2xl space-y-3 ${cardBg}`}>
-          <h3 className="text-sm font-bold">Record Supplier Purchase (Stock-In Invoice)</h3>
+        <form onSubmit={handlePurchaseSubmit} className="ui-surface p-4 sm:p-5 space-y-3 modal-enter">
+          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+            <h3 className="text-sm font-bold">Record Supplier Purchase (Stock-In Invoice)</h3>
+            <button type="button" onClick={() => setActivePanel(null)} className="text-xs font-medium text-slate-500">{uiLabels.cancel || 'Cancel'}</button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input type="text" placeholder="Wholesaler / Supplier Name" value={purchaseForm.supplier_name} onChange={(e) => setPurchaseForm({ ...purchaseForm, supplier_name: e.target.value })} className={inputCls} required />
-            <input type="text" placeholder="Supplier Invoice # (opt)" value={purchaseForm.invoice_no} onChange={(e) => setPurchaseForm({ ...purchaseForm, invoice_no: e.target.value })} className={inputCls} />
-            <select value={purchaseForm.productName || products[0]?.name || ''} onChange={(e) => setPurchaseForm({ ...purchaseForm, productName: e.target.value })} className={inputCls}>
+            <input type="text" placeholder="Wholesaler / Supplier Name" value={purchaseForm.supplier_name} onChange={(e) => setPurchaseForm({ ...purchaseForm, supplier_name: e.target.value })} className="ui-input" required />
+            <input type="text" placeholder="Supplier Invoice # (opt)" value={purchaseForm.invoice_no} onChange={(e) => setPurchaseForm({ ...purchaseForm, invoice_no: e.target.value })} className="ui-input font-mono" />
+            <select value={purchaseForm.productName || products[0]?.name || ''} onChange={(e) => setPurchaseForm({ ...purchaseForm, productName: e.target.value })} className="ui-input">
               {products.map(p => <option key={p.id} value={p.name}>{p.name} ({p.stock} {p.unit})</option>)}
             </select>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <input type="number" min="0.5" step="0.5" placeholder="Qty Purchased" value={purchaseForm.qty} onChange={(e) => setPurchaseForm({ ...purchaseForm, qty: e.target.value })} className={inputCls} required />
-            <input type="number" min="0" step="0.5" placeholder="Unit Cost (₹)" value={purchaseForm.cost_price} onChange={(e) => setPurchaseForm({ ...purchaseForm, cost_price: e.target.value })} className={inputCls} required />
-            <input type="number" min="0" step="0.5" placeholder="Paid Now (₹ opt)" value={purchaseForm.paid_amount} onChange={(e) => setPurchaseForm({ ...purchaseForm, paid_amount: e.target.value })} className={inputCls} />
-            <input type="text" placeholder="Note (optional)" value={purchaseForm.note} onChange={(e) => setPurchaseForm({ ...purchaseForm, note: e.target.value })} className={inputCls} />
+            <input type="number" inputMode="decimal" min="0.5" step="0.5" placeholder="Qty Purchased" value={purchaseForm.qty} onChange={(e) => setPurchaseForm({ ...purchaseForm, qty: e.target.value })} className="ui-input numeral" required />
+            <input type="number" inputMode="decimal" min="0" step="0.5" placeholder="Unit Cost (₹)" value={purchaseForm.cost_price} onChange={(e) => setPurchaseForm({ ...purchaseForm, cost_price: e.target.value })} className="ui-input numeral" required />
+            <input type="number" inputMode="decimal" min="0" step="0.5" placeholder="Paid Now (₹ opt)" value={purchaseForm.paid_amount} onChange={(e) => setPurchaseForm({ ...purchaseForm, paid_amount: e.target.value })} className="ui-input numeral" />
+            <input type="text" placeholder="Note (optional)" value={purchaseForm.note} onChange={(e) => setPurchaseForm({ ...purchaseForm, note: e.target.value })} className="ui-input" />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">Cancel</button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 text-white hover:bg-teal-800">Add Stock &amp; Record Bill</button>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">{uiLabels.cancel || 'Cancel'}</button>
+            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800">Add Stock &amp; Record Bill</button>
           </div>
         </form>
       )}
 
       {activePanel === 'suppliers' && (
-        <div className={`p-5 border rounded-2xl space-y-4 ${cardBg}`}>
-          <div className="flex items-center justify-between">
+        <div className="ui-surface p-4 sm:p-5 space-y-4 modal-enter">
+          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
             <h3 className="text-sm font-bold">Supplier Khata &amp; Accounts Payable</h3>
-            <button type="button" onClick={() => setActivePanel(null)} className="text-xs font-semibold text-slate-500">Close</button>
+            <button type="button" onClick={() => setActivePanel(null)} className="text-xs font-medium text-slate-500">Close</button>
           </div>
           {(suppliersData?.suppliers || []).length === 0 ? (
             <p className="text-xs text-slate-500">No supplier purchase bills recorded yet. Use &ldquo;Purchase In&rdquo; to track wholesaler dues.</p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {(suppliersData.suppliers || []).map(sup => (
-                <div key={sup.supplier_name} className={`p-3.5 border rounded-xl flex items-center justify-between text-xs ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                <div key={sup.supplier_name} className="p-3.5 border border-hairline bg-canvas rounded-lg flex items-center justify-between text-xs">
                   <div>
                     <p className="font-bold text-sm">{sup.supplier_name}</p>
-                    <p className="text-slate-500">Purchased ₹{sup.total_purchased} • Paid ₹{sup.total_paid}</p>
+                    <p className="text-slate-500 numeral">Purchased ₹{sup.total_purchased} • Paid ₹{sup.total_paid}</p>
                   </div>
                   <div className="text-right">
-                    <span className={`font-extrabold tabular-nums text-sm ${sup.balance_due > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                    <span className={`font-bold numeral text-sm ${sup.balance_due > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
                       Due ₹{sup.balance_due}
                     </span>
                     {sup.balance_due > 0 && (
                       <button
                         type="button"
                         onClick={() => setSupPayForm({ supplier_name: sup.supplier_name, amount: String(sup.balance_due), mode: 'cash', note: 'Supplier payment' })}
-                        className="block ml-auto mt-1 text-xs font-bold text-teal-600 hover:underline"
+                        className="block ml-auto mt-1 text-xs font-semibold text-brand-700 dark:text-teal-400 hover:underline"
                       >
                         Settle Due
                       </button>
@@ -378,15 +434,15 @@ export default function StockTab({
               });
               setSupPayForm({ supplier_name: '', amount: '', mode: 'cash', note: '' });
             }}
-            className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-500/15"
+            className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-3 border-t border-hairline"
           >
-            <input type="text" placeholder="Supplier Name" value={supPayForm.supplier_name} onChange={(e) => setSupPayForm({ ...supPayForm, supplier_name: e.target.value })} className={inputCls} required />
-            <input type="number" min="1" step="0.5" placeholder="Amount Paid (₹)" value={supPayForm.amount} onChange={(e) => setSupPayForm({ ...supPayForm, amount: e.target.value })} className={inputCls} required />
-            <select value={supPayForm.mode} onChange={(e) => setSupPayForm({ ...supPayForm, mode: e.target.value })} className={inputCls}>
+            <input type="text" placeholder="Supplier Name" value={supPayForm.supplier_name} onChange={(e) => setSupPayForm({ ...supPayForm, supplier_name: e.target.value })} className="ui-input" required />
+            <input type="number" inputMode="decimal" min="1" step="0.5" placeholder="Amount Paid (₹)" value={supPayForm.amount} onChange={(e) => setSupPayForm({ ...supPayForm, amount: e.target.value })} className="ui-input numeral" required />
+            <select value={supPayForm.mode} onChange={(e) => setSupPayForm({ ...supPayForm, mode: e.target.value })} className="ui-input">
               <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank NEFT</option>
             </select>
-            <input type="text" placeholder="Note" value={supPayForm.note} onChange={(e) => setSupPayForm({ ...supPayForm, note: e.target.value })} className={inputCls} />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">Record Payment</button>
+            <input type="text" placeholder="Note" value={supPayForm.note} onChange={(e) => setSupPayForm({ ...supPayForm, note: e.target.value })} className="ui-input" />
+            <button type="submit" className="px-4 py-2 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">Record Payment</button>
           </form>
         </div>
       )}
@@ -407,32 +463,35 @@ export default function StockTab({
             setAdjForm({ productId: '', delta: '', reason: 'damaged', note: '' });
             setActivePanel(null);
           }}
-          className={`p-5 border rounded-2xl space-y-3 ${cardBg}`}
+          className="ui-surface p-4 sm:p-5 space-y-3 modal-enter"
         >
-          <h3 className="text-sm font-bold">Stock Adjustment / Wastage / Physical Recount</h3>
+          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+            <h3 className="text-sm font-bold">Stock Adjustment / Wastage / Physical Recount</h3>
+            <button type="button" onClick={() => setActivePanel(null)} className="text-xs font-medium text-slate-500">{uiLabels.cancel || 'Cancel'}</button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <select value={adjForm.productId || products[0]?.id || ''} onChange={(e) => setAdjForm({ ...adjForm, productId: e.target.value })} className={inputCls}>
+            <select value={adjForm.productId || products[0]?.id || ''} onChange={(e) => setAdjForm({ ...adjForm, productId: e.target.value })} className="ui-input">
               {products.map(p => <option key={p.id} value={p.id}>{p.name} ({p.stock} {p.unit})</option>)}
             </select>
-            <input type="number" step="0.5" placeholder="Delta (e.g. -3 or +5)" value={adjForm.delta} onChange={(e) => setAdjForm({ ...adjForm, delta: e.target.value })} className={inputCls} required />
-            <select value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} className={inputCls}>
+            <input type="number" inputMode="decimal" step="0.5" placeholder="Delta (e.g. -3 or +5)" value={adjForm.delta} onChange={(e) => setAdjForm({ ...adjForm, delta: e.target.value })} className="ui-input numeral" required />
+            <select value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} className="ui-input">
               <option value="damaged">Damaged</option>
               <option value="expired">Expired</option>
               <option value="shrinkage">Shrinkage / Missing</option>
               <option value="recount">Physical Audit Recount</option>
               <option value="sample">Sample / Tasting</option>
             </select>
-            <input type="text" placeholder="Audit Note" value={adjForm.note} onChange={(e) => setAdjForm({ ...adjForm, note: e.target.value })} className={inputCls} />
+            <input type="text" placeholder="Audit Note" value={adjForm.note} onChange={(e) => setAdjForm({ ...adjForm, note: e.target.value })} className="ui-input" />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">Cancel</button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700">Apply &amp; Log Audit</button>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setActivePanel(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">{uiLabels.cancel || 'Cancel'}</button>
+            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700">Apply &amp; Log Audit</button>
           </div>
         </form>
       )}
 
       {activePanel === 'csv' && (
-        <div className={`p-5 border rounded-2xl space-y-3 ${cardBg}`}>
+        <div className="ui-surface p-4 sm:p-5 space-y-3 modal-enter">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold">Bulk Catalog Onboarding (CSV Upload)</h3>
             <button
@@ -445,7 +504,7 @@ export default function StockTab({
                 ].join('\n');
                 triggerDownload(new Blob([sample], { type: 'text/csv;charset=utf-8' }), 'chhotu_catalog_sample.csv');
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-600/30 text-teal-600 text-xs font-bold hover:bg-teal-600/10"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-700/30 text-brand-700 dark:text-teal-400 text-xs font-semibold hover:bg-brand-700/5"
             >
               <Download className="w-3.5 h-3.5" />
               Download Sample CSV
@@ -458,83 +517,86 @@ export default function StockTab({
       )}
 
       {products.length === 0 ? (
-        <div className={`p-8 border border-dashed rounded-2xl text-center space-y-4 ${cardBg}`}>
-          <Sparkles className="w-8 h-8 text-teal-600 mx-auto" />
+        <div className="ui-surface p-8 border-dashed text-center space-y-4">
+          <Sparkles className="w-8 h-8 text-brand-700 dark:text-teal-400 mx-auto" />
           <div className="space-y-1">
             <h3 className="text-base font-bold">Your Inventory Catalog is Empty</h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">Add items manually, import a CSV price sheet, or load the standard 20-SKU Indian Kirana starter catalog to begin billing immediately.</p>
           </div>
           <div className="flex flex-wrap justify-center gap-3">
             {onInstallStarterKit && (
-              <button onClick={onInstallStarterKit} className="px-4 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800">
+              <button type="button" onClick={onInstallStarterKit} className="px-4 py-2.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                 Load Starter Kirana Catalog (20 SKUs)
               </button>
             )}
-            <button onClick={() => setActivePanel('csv')} className={`px-4 py-2.5 rounded-xl border text-xs font-bold ${isDarkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-50'}`}>
+            <button type="button" onClick={() => setActivePanel('csv')} className="px-4 py-2.5 rounded-lg border border-hairline bg-canvas text-xs font-semibold hover:bg-surface">
               Upload CSV
             </button>
           </div>
         </div>
       ) : (
         <>
-          <div className={`hidden md:block border rounded-2xl overflow-hidden ${cardBg}`}>
+          <div className="hidden md:block ui-surface overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className={`border-b text-xs font-bold uppercase tracking-wider text-slate-500 ${isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                  <th className="py-3.5 px-4">Product</th>
-                  <th className="py-3.5 px-4">Category</th>
-                  <th className="py-3.5 px-4">Price / Margin</th>
-                  <th className="py-3.5 px-4">Tax / HSN</th>
-                  <th className="py-3.5 px-4">Stock Level</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                <tr className="border-b border-hairline bg-canvas text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4">Product</th>
+                  <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4">Price / Margin</th>
+                  <th className="py-3 px-4">Tax / HSN</th>
+                  <th className="py-3 px-4">Stock Level</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-500/15 text-xs">
+              <tbody className="divide-y divide-hairline text-xs">
                 {filtered.map(p => {
                   const pct = Math.min(100, Math.max(4, Math.round((Number(p.stock) / 50) * 100)));
                   const barColor = p.stock < 10 ? 'bg-red-500' : p.stock < 20 ? 'bg-amber-500' : 'bg-emerald-500';
                   const expDays = daysUntil(p.expiry);
                   const costPrice = p.cost_price != null ? Number(p.cost_price) : Number((Number(p.price) * 0.85).toFixed(2));
                   const margin = Math.max(0, Number((Number(p.price) - costPrice).toFixed(2)));
+                  const cat = p.category || getItemMeta(p.name).category;
                   return (
-                    <tr key={p.id} className="hover:bg-slate-500/5 transition-colors">
-                      <td className="py-3 px-4">
+                    <tr key={p.id} className="hover:bg-canvas/70 transition-colors">
+                      <td className="py-2.5 px-4">
                         <div className="flex items-center gap-3">
-                          <SkuBadge name={p.name} imageUrl={p.image_url} />
+                          <SkuBadge name={p.name} category={cat} imageUrl={p.image_url} />
                           <div>
                             <p className="text-sm font-semibold">{p.name}</p>
-                            <p className="text-xs text-slate-500">{p.hindi_name || p.barcode || 'Standard SKU'}</p>
+                            <p className="text-[11px] text-slate-500">{p.hindi_name || p.barcode || 'Standard SKU'}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-slate-500 font-medium">{p.category || getItemMeta(p.name).category}</td>
-                      <td className="py-3 px-4 tabular-nums">
+                      <td className="py-2.5 px-4 text-slate-500 font-medium">{cat}</td>
+                      <td className="py-2.5 px-4 numeral">
                         <p className="text-sm font-bold">₹{p.price}/{p.unit}</p>
-                        <p className="text-xs text-emerald-600">+₹{margin} margin{Number(p.wholesale_price) > 0 ? ` • WS ₹${p.wholesale_price}` : ''}</p>
+                        <p className="text-[11px] text-emerald-600">+₹{margin} margin{Number(p.wholesale_price) > 0 ? ` • WS ₹${p.wholesale_price}` : ''}</p>
                       </td>
-                      <td className="py-3 px-4 text-slate-500 tabular-nums">
+                      <td className="py-2.5 px-4 text-slate-500 numeral">
                         <p>{Number(p.gst_rate || 0)}% GST</p>
-                        <p className="text-xs">{p.hsn_code ? `HSN ${p.hsn_code}` : '—'}</p>
+                        <p className="text-[11px] font-mono">{p.hsn_code ? `HSN ${p.hsn_code}` : '—'}</p>
                       </td>
-                      <td className="py-3 px-4 w-44">
+                      <td className="py-2.5 px-4 w-44">
                         <div className="flex items-center justify-between mb-1">
-                          <span className={`font-bold tabular-nums ${p.stock < 10 ? 'text-red-500' : 'text-emerald-600'}`}>{p.stock} {p.unit}</span>
-                          {expDays <= 45 && <span className="text-xs font-semibold text-amber-600">Exp {expDays}d</span>}
+                          <span className={`font-semibold numeral ${p.stock < 10 ? 'text-red-500' : 'text-emerald-600'}`}>{p.stock} {p.unit}</span>
+                          {expDays <= 45 && <span className="text-[11px] font-semibold text-amber-600 numeral">Exp {expDays}d</span>}
                         </div>
-                        <div className={`w-full h-1.5 rounded-full overflow-hidden ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                        <div className={`w-full h-1.5 rounded-full overflow-hidden ${isDarkMode ? 'bg-zinc-800' : 'bg-slate-200'}`}>
                           <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right space-x-2">
+                      <td className="py-2.5 px-4 text-right space-x-1.5">
                         <button
+                          type="button"
                           onClick={() => onRestockProduct(p, 10)}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${isDarkMode ? 'bg-slate-800 hover:bg-teal-700 text-slate-200' : 'bg-slate-100 hover:bg-teal-700 hover:text-white text-slate-700'}`}
+                          className="px-2.5 py-1 rounded-md text-xs font-semibold border border-hairline bg-canvas hover:bg-brand-700 hover:text-white hover:border-brand-700 transition-colors numeral"
                         >
                           +10
                         </button>
                         <button
+                          type="button"
                           onClick={() => openEditDrawer(p)}
-                          className="p-2 rounded-lg text-slate-400 hover:text-teal-600"
+                          className="p-1.5 rounded-md text-slate-400 hover:text-brand-700 dark:hover:text-teal-400"
                           aria-label={`Edit ${p.name}`}
                         >
                           <Edit3 className="w-4 h-4" />
@@ -547,53 +609,67 @@ export default function StockTab({
             </table>
           </div>
 
-          <div className="md:hidden grid grid-cols-1 gap-3">
-            {filtered.map(p => (
-              <div key={p.id} className={`p-4 border rounded-xl flex items-center justify-between gap-2 ${cardBg}`}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <SkuBadge name={p.name} imageUrl={p.image_url} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{p.name}</p>
-                    <p className="text-xs text-slate-500">₹{p.price}/{p.unit} • GST {Number(p.gst_rate || 0)}%</p>
+          <div className="md:hidden ui-surface divide-y divide-hairline overflow-hidden">
+            {filtered.map(p => {
+              const cat = p.category || getItemMeta(p.name).category;
+              return (
+                <div key={p.id} className="p-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <SkuBadge name={p.name} category={cat} imageUrl={p.image_url} />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{p.name}</p>
+                      <p className="text-xs text-slate-500 numeral">₹{p.price}/{p.unit} • GST {Number(p.gst_rate || 0)}%</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className={`text-xs font-semibold numeral ${p.stock < 10 ? 'text-red-500' : 'text-emerald-600'}`}>
+                      {p.stock} {p.unit}
+                    </span>
+                    <button type="button" onClick={() => onRestockProduct(p, 10)} className="px-2 py-1 rounded-md border border-hairline bg-canvas text-xs font-semibold numeral">+10</button>
+                    <button type="button" onClick={() => openEditDrawer(p)} className="p-1.5 rounded-md text-slate-400 hover:text-brand-700" aria-label={`Edit ${p.name}`}>
+                      <Edit3 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className={`text-xs font-bold tabular-nums ${p.stock < 10 ? 'text-red-500' : 'text-emerald-600'}`}>
-                    {p.stock} {p.unit}
-                  </span>
-                  <button onClick={() => onRestockProduct(p, 10)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-800'}`}>+10</button>
-                  <button onClick={() => openEditDrawer(p)} className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600" aria-label={`Edit ${p.name}`}>
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
 
-      {/* Printable Shelf Barcode Label Sheet Modal */}
       {showBarcodeModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
-          <div className={`w-full max-w-2xl rounded-2xl border p-5 space-y-4 max-h-[82vh] overflow-y-auto ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
-              <div className="flex items-center gap-2 text-sm font-extrabold">
-                <Barcode className="w-4 h-4 text-teal-600" />
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowBarcodeModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl ui-surface p-5 space-y-4 max-h-[82vh] overflow-y-auto modal-enter"
+          >
+            <div className="flex items-center justify-between border-b border-hairline pb-3">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <Barcode className="w-4 h-4 text-brand-700 dark:text-teal-400" />
                 <span>Shelf &amp; Barcode Sticker Labels ({products.filter(p => p.barcode).length})</span>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 text-white text-xs font-bold">
+                <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800">
                   <Printer className="w-3.5 h-3.5" /> Print Labels
                 </button>
-                <button type="button" onClick={() => setShowBarcodeModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setShowBarcodeModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600" aria-label="Close">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {products.slice(0, 24).map(p => (
-                <div key={p.id} className="p-3 border border-dashed border-slate-400/50 rounded-xl text-center space-y-1">
+                <div key={p.id} className="p-3 border border-dashed border-hairline rounded-lg text-center space-y-1">
                   <p className="text-xs font-bold truncate">{p.name}</p>
-                  <p className="text-sm font-extrabold text-teal-600">₹{p.price} <span className="text-[10px] font-normal text-slate-500">/ {p.unit}</span></p>
-                  <p className="font-mono text-[11px] tracking-widest bg-slate-500/10 py-1 rounded">{p.barcode || `CHH-${p.id}`}</p>
+                  <p className="text-sm font-bold text-brand-700 dark:text-teal-400 numeral">
+                    ₹{p.price} <span className="text-[10px] font-normal text-slate-500">/ {p.unit}</span>
+                  </p>
+                  <p className="font-mono text-[11px] tracking-widest bg-canvas py-1 rounded">{p.barcode || `CHH-${p.id}`}</p>
                 </div>
               ))}
             </div>
@@ -601,58 +677,72 @@ export default function StockTab({
         </div>
       )}
 
-      {/* Slide-Over SKU Editor Drawer */}
       {editingProd && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex justify-end" role="dialog" aria-modal="true" aria-label="Edit Product Drawer">
-          <div className={`w-full max-w-md h-full border-l p-6 overflow-y-auto flex flex-col justify-between space-y-6 ${isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Product Drawer"
+          onClick={() => setEditingProd(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-full bg-surface border-l border-hairline p-6 overflow-y-auto flex flex-col justify-between space-y-6 drawer-enter"
+          >
             <form id="sku-drawer-form" onSubmit={handleSaveDrawer} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-500/15 pb-3">
+              <div className="flex items-center justify-between border-b border-hairline pb-3">
                 <div className="flex items-center gap-3">
-                  <SkuBadge name={editValues.name || editingProd.name} imageUrl={editValues.image_url} />
+                  <SkuBadge
+                    name={editValues.name || editingProd.name}
+                    category={editingProd.category || getItemMeta(editingProd.name).category}
+                    imageUrl={editValues.image_url}
+                  />
                   <div>
-                    <h3 className="text-base font-extrabold">Edit SKU</h3>
-                    <p className="text-xs text-slate-500">ID #{editingProd.id}</p>
+                    <h3 className="text-base font-bold">Edit SKU</h3>
+                    <p className="text-xs text-slate-500 numeral">ID #{editingProd.id}</p>
                   </div>
                 </div>
-                <button type="button" onClick={() => setEditingProd(null)} className="p-1.5 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setEditingProd(null)} className="p-1.5 text-slate-400 hover:text-slate-600" aria-label="Close">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-slate-500 block mb-1">Product Name</label>
-                <input type="text" value={editValues.name} onChange={(e) => setEditValues({ ...editValues, name: e.target.value })} className={inputCls} required />
+                <input type="text" value={editValues.name} onChange={(e) => setEditValues({ ...editValues, name: e.target.value })} className="ui-input" required />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-500 block mb-1">Local / Hindi Name</label>
-                <input type="text" value={editValues.hindi_name} onChange={(e) => setEditValues({ ...editValues, hindi_name: e.target.value })} className={inputCls} />
+                <input type="text" value={editValues.hindi_name} onChange={(e) => setEditValues({ ...editValues, hindi_name: e.target.value })} className="ui-input" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">Sell Price (₹)</label>
-                  <input type="number" min="0" step="0.01" value={editValues.price} onChange={(e) => setEditValues({ ...editValues, price: e.target.value })} className={inputCls} required />
+                  <input type="number" inputMode="decimal" min="0" step="0.01" value={editValues.price} onChange={(e) => setEditValues({ ...editValues, price: e.target.value })} className="ui-input numeral" required />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">Cost Price (₹)</label>
-                  <input type="number" min="0" step="0.01" value={editValues.cost_price} onChange={(e) => setEditValues({ ...editValues, cost_price: e.target.value })} className={inputCls} />
+                  <input type="number" inputMode="decimal" min="0" step="0.01" value={editValues.cost_price} onChange={(e) => setEditValues({ ...editValues, cost_price: e.target.value })} className="ui-input numeral" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">MRP (₹)</label>
-                  <input type="number" min="0" step="0.01" value={editValues.mrp} onChange={(e) => setEditValues({ ...editValues, mrp: e.target.value })} className={inputCls} />
+                  <input type="number" inputMode="decimal" min="0" step="0.01" value={editValues.mrp} onChange={(e) => setEditValues({ ...editValues, mrp: e.target.value })} className="ui-input numeral" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">Wholesale Rate (₹)</label>
-                  <input type="number" min="0" step="0.01" value={editValues.wholesale_price} onChange={(e) => setEditValues({ ...editValues, wholesale_price: e.target.value })} className={inputCls} />
+                  <input type="number" inputMode="decimal" min="0" step="0.01" value={editValues.wholesale_price} onChange={(e) => setEditValues({ ...editValues, wholesale_price: e.target.value })} className="ui-input numeral" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">Current Stock ({editingProd.unit})</label>
-                  <input type="number" min="0" step="0.1" value={editValues.stock} onChange={(e) => setEditValues({ ...editValues, stock: e.target.value })} className={inputCls} required />
+                  <input type="number" inputMode="decimal" min="0" step="0.1" value={editValues.stock} onChange={(e) => setEditValues({ ...editValues, stock: e.target.value })} className="ui-input numeral" required />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">GST Slab</label>
-                  <select value={editValues.gst_rate} onChange={(e) => setEditValues({ ...editValues, gst_rate: e.target.value })} className={inputCls}>
+                  <select value={editValues.gst_rate} onChange={(e) => setEditValues({ ...editValues, gst_rate: e.target.value })} className="ui-input">
                     <option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option>
                   </select>
                 </div>
@@ -660,27 +750,29 @@ export default function StockTab({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">HSN Code</label>
-                  <input type="text" value={editValues.hsn_code} onChange={(e) => setEditValues({ ...editValues, hsn_code: e.target.value })} className={inputCls} />
+                  <input type="text" inputMode="numeric" value={editValues.hsn_code} onChange={(e) => setEditValues({ ...editValues, hsn_code: e.target.value })} className="ui-input font-mono" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500 block mb-1">Expiry Date</label>
-                  <input type="date" value={editValues.expiry} onChange={(e) => setEditValues({ ...editValues, expiry: e.target.value })} className={inputCls} />
+                  <input type="date" value={editValues.expiry} onChange={(e) => setEditValues({ ...editValues, expiry: e.target.value })} className="ui-input" />
                 </div>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-500 block mb-1">Barcode (EAN / UPC)</label>
-                <input type="text" value={editValues.barcode} onChange={(e) => setEditValues({ ...editValues, barcode: e.target.value })} className={inputCls} />
+                <input type="text" inputMode="numeric" value={editValues.barcode} onChange={(e) => setEditValues({ ...editValues, barcode: e.target.value })} className="ui-input font-mono" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-500 block mb-1">Thumbnail Image URL (optional)</label>
-                <input type="url" value={editValues.image_url} onChange={(e) => setEditValues({ ...editValues, image_url: e.target.value })} placeholder="https://..." className={inputCls} />
+                <input type="url" value={editValues.image_url} onChange={(e) => setEditValues({ ...editValues, image_url: e.target.value })} placeholder="https://..." className="ui-input" />
               </div>
             </form>
 
-            <div className="pt-4 border-t border-slate-500/15 flex gap-2">
-              <button type="button" onClick={() => setEditingProd(null)} className="flex-1 py-2.5 rounded-xl border border-slate-500/25 text-xs font-bold">Cancel</button>
-              <button type="submit" form="sku-drawer-form" className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold hover:bg-teal-800 inline-flex items-center justify-center gap-1.5">
-                <Check className="w-4 h-4" /> Save SKU
+            <div className="pt-4 border-t border-hairline flex gap-2">
+              <button type="button" onClick={() => setEditingProd(null)} className="flex-1 py-2.5 rounded-lg border border-hairline text-xs font-semibold hover:bg-canvas">
+                {uiLabels.cancel || 'Cancel'}
+              </button>
+              <button type="submit" form="sku-drawer-form" className="flex-1 py-2.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 inline-flex items-center justify-center gap-1.5">
+                <Check className="w-4 h-4" /> {uiLabels.save || 'Save'} SKU
               </button>
             </div>
           </div>
