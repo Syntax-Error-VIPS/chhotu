@@ -182,28 +182,28 @@ export function buildStyledInvoicePdfBlob(bill, currentUser, fallbackLines) {
 
       // Shop Header Text
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "800 26px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+      ctx.font = "700 26px 'Inter', 'Noto Sans Devanagari', sans-serif";
       ctx.fillText(shopName, 120, 62);
       ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.font = "500 15px 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif";
+      ctx.font = "500 15px 'Inter', 'Noto Sans Devanagari', sans-serif";
       ctx.fillText(
         `${currentUser?.address || "Retail Store"}  •  GSTIN: ${currentUser?.gstin || "Unregistered"}  •  Ph: ${currentUser?.phone || "N/A"}`,
         120,
         92
       );
-      ctx.fillText(`UPI: ${upiId}`, 120, 118);
+      ctx.fillText(`UPI: ${upiId}${bill.upi_ref ? `  •  UTR: ${bill.upi_ref}` : ""}`, 120, 118);
 
       // Right Invoice Pill
       ctx.fillStyle = "rgba(15,23,42,0.28)";
       drawRoundedRect(ctx, width - 270, 34, 222, 98, 14);
       ctx.fill();
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "800 16px 'Plus Jakarta Sans', sans-serif";
+      ctx.font = "800 16px 'Inter', sans-serif";
       ctx.fillText(bill.is_return ? "CREDIT NOTE" : "TAX INVOICE", width - 250, 64);
-      ctx.font = "700 18px 'Plus Jakarta Sans', sans-serif";
-      ctx.fillText(`#${bill.id}`, width - 250, 92);
+      ctx.font = "700 17px 'Inter', sans-serif";
+      ctx.fillText(bill.invoice_number || `#${bill.id}`, width - 250, 92);
       ctx.fillStyle = "rgba(255,255,255,0.85)";
-      ctx.font = "500 13px 'Plus Jakarta Sans', sans-serif";
+      ctx.font = "500 13px 'Inter', sans-serif";
       ctx.fillText(dateStr, width - 250, 116);
 
       // Metadata Cards
@@ -549,24 +549,30 @@ export function exportBillsCsv(bills) {
 }
 
 export function exportGstr1Csv(bills) {
-  const rows = [["Invoice No", "Invoice Date", "Customer Name", "Supply Type", "HSN Codes", "Taxable Value", "GST Rate %", "CGST", "SGST", "Total Invoice Value"]];
+  const rows = [["Invoice No", "Invoice Date", "Customer Name", "Buyer GSTIN", "Supply Type", "HSN Codes", "Taxable Value", "GST Rate %", "CGST", "SGST", "IGST", "Total Invoice Value"]];
   bills.forEach((b) => {
     const items = parseBillItems(b.items);
     const hsnSet = Array.from(new Set(items.map(it => it.hsn_code).filter(Boolean))).join("; ") || "Mixed";
     const total = Number(b.total || 0);
     const gstAmt = Number(b.gst_amount || 0);
-    const taxable = Number(Math.max(0, total - gstAmt).toFixed(2));
+    const igst = Number(b.igst_amount || 0);
     const half = Number((gstAmt / 2).toFixed(2));
+    const cgst = igst > 0 ? 0 : (b.cgst_amount != null ? Number(b.cgst_amount) : half);
+    const sgst = igst > 0 ? 0 : (b.sgst_amount != null ? Number(b.sgst_amount) : Number((gstAmt - cgst).toFixed(2)));
+    const taxable = Number(Math.max(0, total - gstAmt).toFixed(2));
+    const supplyType = b.is_return ? "Credit Note" : (b.buyer_gstin ? "B2B" : "B2CS");
     rows.push([
-      `INV-${b.id}`,
+      b.invoice_number || `INV-${b.id}`,
       (b.date || b.created_at || "").slice(0, 10),
       b.customer_name || "Cash Customer",
-      b.is_return ? "Credit Note" : "B2C/Retail",
+      b.buyer_gstin || "",
+      supplyType,
       hsnSet,
       taxable,
       b.gst_rate ?? 0,
-      half,
-      half,
+      cgst,
+      sgst,
+      igst,
       total
     ]);
   });

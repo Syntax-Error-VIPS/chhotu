@@ -111,18 +111,28 @@ body {
 }
 
 @media print {
+  @page {
+    margin: 4mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
   body * {
-    visibility: hidden;
+    visibility: hidden !important;
   }
   #thermal-receipt-printable,
   #thermal-receipt-printable * {
-    visibility: visible;
+    visibility: visible !important;
   }
   #thermal-receipt-printable {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
     box-shadow: none !important;
     border: none !important;
   }

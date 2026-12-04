@@ -95,6 +95,7 @@ class BillItem(BaseModel):
     cost_price: Optional[float] = 0.0
     gst_rate: Optional[float] = Field(default=0.0, ge=0, le=28)
     hsn_code: Optional[str] = None
+    is_wholesale: Optional[bool] = False
 
 
 class BillCreate(BaseModel):
@@ -105,6 +106,7 @@ class BillCreate(BaseModel):
     discount: Optional[float] = Field(default=0.0, ge=0)
     gst_rate: Optional[float] = Field(default=0.0, ge=0)
     gst_amount: Optional[float] = Field(default=0.0, ge=0)
+    tax_inclusive: Optional[bool] = False
     total: float = Field(..., ge=0)
     payment_mode: Optional[str] = Field(default="cash", pattern="^(cash|upi|udhaar|split)$")
     paid_amount: Optional[float] = Field(default=None, ge=0)
@@ -115,6 +117,7 @@ class BillCreate(BaseModel):
     original_bill_id: Optional[int] = None
     buyer_gstin: Optional[str] = ""
     buyer_state_code: Optional[str] = ""
+    upi_ref: Optional[str] = ""
     cashier_name: Optional[str] = ""
     shop_id: Optional[str] = None
 
@@ -153,6 +156,19 @@ class LedgerCreate(BaseModel):
     note: Optional[str] = None
     phone: Optional[str] = None
     shop_id: Optional[str] = None
+
+
+class CustomerCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    phone: Optional[str] = "N/A"
+    gstin: Optional[str] = ""
+    credit_limit: Optional[float] = Field(default=0.0, ge=0)
+    due_date: Optional[str] = None
+
+    @field_validator("gstin")
+    @classmethod
+    def check_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin_checksum(v)
 
 
 class CustomerUpdate(BaseModel):
@@ -227,6 +243,20 @@ class ProfileUpdate(BaseModel):
     upiId: Optional[str] = None
     address: Optional[str] = None
     state_code: Optional[str] = None
+    logoUrl: Optional[str] = None
+
+    @field_validator("gstin")
+    @classmethod
+    def check_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin_checksum(v)
+
+
+class BackupRestoreRequest(BaseModel):
+    products: List[dict] = Field(default_factory=list)
+    customers: List[dict] = Field(default_factory=list)
+    ledger: List[dict] = Field(default_factory=list)
+    bills: List[dict] = Field(default_factory=list)
+    orders: List[dict] = Field(default_factory=list)
 
     @field_validator("gstin")
     @classmethod

@@ -2,8 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, ScanBarcode, X, Droplets, Cookie, Sparkles, Wheat } from 'lucide-react';
 import { getItemMeta, localDateStr } from '../data/mockData';
 
-export function BrandMark({ size = 'md' }) {
+export function BrandMark({ size = 'md', logoUrl = '' }) {
   const cls = size === 'lg' ? 'w-11 h-11 rounded-xl' : size === 'sm' ? 'w-8 h-8 rounded-lg' : 'w-9 h-9 rounded-lg';
+  if (logoUrl) {
+    return (
+      <img
+        src={logoUrl}
+        alt="Store Logo"
+        className={`${cls} object-cover border border-hairline bg-white shrink-0`}
+      />
+    );
+  }
   return (
     <div className={`${cls} bg-brand-700 text-white flex items-center justify-center shrink-0`}>
       <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -284,7 +293,7 @@ export function BarcodeScannerModal({ open, onClose, onDetected }) {
 
     const startScan = async () => {
       if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Live camera BarcodeDetector is unavailable in this browser. Enter barcode below.');
+        setCameraError('Live camera BarcodeDetector is unavailable in this browser. Type code or connect a USB/HID barcode scanner below.');
         return;
       }
       try {

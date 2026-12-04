@@ -115,6 +115,7 @@ def _public_user(user: dict) -> dict:
         "stateCode": user.get("stateCode") or user.get("state_code") or _state_code_from_gstin(gstin),
         "upiId": user.get("upiId") or user.get("upi_id") or "",
         "address": user.get("address") or "",
+        "logoUrl": user.get("logoUrl") or user.get("logo_url") or "",
         "shopId": user.get("shopId") or user.get("shop_id") or "shop_01",
         "tokenVersion": int(user.get("token_version") or user.get("tokenVersion") or 1),
     }
@@ -311,15 +312,18 @@ async def refresh_session(payload: RefreshRequest):
     claims = verify_access_token(payload.refreshToken, expected_type="refresh")
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
-    new_token = create_access_token({
+    revoke_token(payload.refreshToken)
+    next_claims = {
         "sub": claims["sub"],
         "name": claims.get("name", "Owner"),
         "shopId": claims["shopId"],
         "email": claims.get("email", ""),
         "role": claims.get("role", "owner"),
         "tv": claims.get("tv", 1),
-    }, expires_in_seconds=3600, token_type="access")
-    return {"token": new_token}
+    }
+    new_token = create_access_token(next_claims, expires_in_seconds=3600, token_type="access")
+    new_refresh = create_access_token(next_claims, expires_in_seconds=7 * 86400, token_type="refresh")
+    return {"token": new_token, "refreshToken": new_refresh}
 
 
 @router.post("/logout")
@@ -434,6 +438,8 @@ async def update_profile(
 ):
     if current_user.get("shopId") != shop_id:
         raise HTTPException(status_code=403, detail="Forbidden for this shop")
+    if current_user.get("role", "owner") not in ("owner", "manager"):
+        raise HTTPException(status_code=403, detail="Only shop owner or manager can edit store profile")
 
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
     if "gstin" in updates and updates["gstin"]:
@@ -452,6 +458,7 @@ async def update_profile(
                 "upiId": "upi_id",
                 "address": "address",
                 "state_code": "state_code",
+                "logoUrl": "logo_url",
             }
             for src_key, dst_key in field_map.items():
                 if src_key in updates:

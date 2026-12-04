@@ -43,11 +43,13 @@ export default function StockTab({
     stock: '', expiry: '', gst_rate: '0', hsn_code: '', barcode: '', image_url: ''
   });
   const [filterCat, setFilterCat] = useState(initialFilter);
+  const [visibleCount, setVisibleCount] = useState(40);
 
   const moreMenuRef = useRef(null);
 
   useEffect(() => {
     setFilterCat(initialFilter);
+    setVisibleCount(40);
   }, [initialFilter]);
 
   useEffect(() => {
@@ -82,6 +84,33 @@ export default function StockTab({
     if (filterCat === 'Expiring') return daysUntil(p.expiry) <= 45;
     return cat === filterCat;
   });
+  const pagedProducts = filtered.slice(0, visibleCount);
+
+  const handleSkuImageUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const scale = Math.min(size / img.width, size / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        setEditValues(prev => ({ ...prev, image_url: canvas.toDataURL('image/jpeg', 0.85) }));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const openEditDrawer = (p) => {
     const costPrice = p.cost_price != null ? Number(p.cost_price) : Number((Number(p.price) * 0.85).toFixed(2));
@@ -549,7 +578,7 @@ export default function StockTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline text-xs">
-                {filtered.map(p => {
+                {pagedProducts.map(p => {
                   const pct = Math.min(100, Math.max(4, Math.round((Number(p.stock) / 50) * 100)));
                   const barColor = p.stock < 10 ? 'bg-red-500' : p.stock < 20 ? 'bg-amber-500' : 'bg-emerald-500';
                   const expDays = daysUntil(p.expiry);
@@ -610,7 +639,7 @@ export default function StockTab({
           </div>
 
           <div className="md:hidden ui-surface divide-y divide-hairline overflow-hidden">
-            {filtered.map(p => {
+            {pagedProducts.map(p => {
               const cat = p.category || getItemMeta(p.name).category;
               return (
                 <div key={p.id} className="p-3.5 flex items-center justify-between gap-2">
@@ -634,6 +663,18 @@ export default function StockTab({
               );
             })}
           </div>
+
+          {filtered.length > visibleCount && (
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleCount(v => v + 40)}
+                className="px-4 py-2 rounded-lg border border-hairline bg-surface hover:bg-canvas text-xs font-semibold numeral"
+              >
+                Load More SKUs ({filtered.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
         </>
       )}
 
@@ -762,8 +803,14 @@ export default function StockTab({
                 <input type="text" inputMode="numeric" value={editValues.barcode} onChange={(e) => setEditValues({ ...editValues, barcode: e.target.value })} className="ui-input font-mono" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-500 block mb-1">Thumbnail Image URL (optional)</label>
-                <input type="url" value={editValues.image_url} onChange={(e) => setEditValues({ ...editValues, image_url: e.target.value })} placeholder="https://..." className="ui-input" />
+                <label className="text-xs font-semibold text-slate-500 block mb-1">Product Thumbnail (URL or Upload)</label>
+                <div className="flex gap-2 items-center">
+                  <input type="url" value={editValues.image_url} onChange={(e) => setEditValues({ ...editValues, image_url: e.target.value })} placeholder="https://..." className="ui-input flex-1" />
+                  <label className="px-3 py-2 rounded-lg border border-hairline bg-canvas hover:bg-surface text-xs font-semibold cursor-pointer shrink-0">
+                    Upload
+                    <input type="file" accept="image/*" onChange={handleSkuImageUpload} className="hidden" />
+                  </label>
+                </div>
               </div>
             </form>
 

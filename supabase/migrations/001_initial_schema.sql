@@ -167,7 +167,7 @@ BEGIN
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON %I;', tbl || '_shop_isolation', tbl);
     EXECUTE format(
-      'CREATE POLICY %I ON %I USING (shop_id = COALESCE(current_setting(''request.jwt.claims'', true)::json->>''shopId'', shop_id));',
+      'CREATE POLICY %I ON %I USING (shop_id = NULLIF(COALESCE(current_setting(''app.current_shop_id'', true), current_setting(''request.jwt.claims'', true)::json->>''shopId'', ''''), '''')) WITH CHECK (shop_id = NULLIF(COALESCE(current_setting(''app.current_shop_id'', true), current_setting(''request.jwt.claims'', true)::json->>''shopId'', ''''), ''''));',
       tbl || '_shop_isolation',
       tbl
     );

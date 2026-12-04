@@ -1,6 +1,7 @@
-import unittest
+import os
 import re
 import sys
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -231,9 +232,12 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(staff_res.status_code, 200)
         switch_res = self.client.post("/api/staff/switch-pin", headers=self.owner_headers, json={"pin": "4321"})
         self.assertEqual(switch_res.status_code, 200)
+        self.assertIn("refreshToken", switch_res.json())
         cashier_headers = {"Authorization": f"Bearer {switch_res.json()['token']}"}
         deny_del = self.client.delete(f"/api/bills/{b1.json()[0]['id']}", headers=cashier_headers)
         self.assertEqual(deny_del.status_code, 403)
+        deny_prod = self.client.post("/api/products", headers=cashier_headers, json={"name": "Hack", "price": 1, "stock": 1})
+        self.assertEqual(deny_prod.status_code, 403)
 
         audit = self.client.get("/api/audit-logs", headers=self.owner_headers)
         self.assertEqual(audit.status_code, 200)
@@ -243,6 +247,11 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         refreshed = self.client.post("/api/auth/refresh", json={"refreshToken": self.refresh_token})
         self.assertEqual(refreshed.status_code, 200)
         self.assertIn("token", refreshed.json())
+        self.assertIn("refreshToken", refreshed.json())
+        # Old refresh token should be rotated/revoked once used
+        replay = self.client.post("/api/auth/refresh", json={"refreshToken": self.refresh_token})
+        self.assertEqual(replay.status_code, 401)
+        self.refresh_token = refreshed.json()["refreshToken"]
 
         reg2 = self.client.post("/api/auth/register", json={
             "name": "Anita",
@@ -348,19 +357,36 @@ class FastApiRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(backup.status_code, 200)
         self.assertIn("products", backup.json())
 
-        # Public order creation & tracking lookup
+        # Public order creation (server recomputes tampered total=1 back to Rs 50) & tracking lookup
         ord_res = self.client.post("/api/orders", json={
             "customer_name": "Meera",
             "phone": "9876543210",
-            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 50}],
-            "total": 50,
+            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 1}],
+            "total": 1,
             "shop_id": self.owner_shop_id,
         })
         self.assertEqual(ord_res.status_code, 200)
+        self.assertEqual(ord_res.json()[0]["total"], 50.0)
         tcode = ord_res.json()[0]["tracking_code"]
         tracked = self.client.get(f"/api/public/order/{tcode}")
         self.assertEqual(tracked.status_code, 200)
         self.assertEqual(tracked.json()["status"], "Pending")
+
+        # Customer create & atomic udhaar bill -> ledger sync
+        cust_res = self.client.post("/api/customers", headers=self.owner_headers, json={"name": "Suresh Bhai", "phone": "9822334455"})
+        self.assertEqual(cust_res.status_code, 200)
+        udhaar_bill = self.client.post("/api/bills", headers=self.owner_headers, json={
+            "customer_name": "Suresh Bhai",
+            "customer_id": cust_res.json()["id"],
+            "items": [{"name": "Sugar", "qty": 1, "unit": "kg", "price": 50}],
+            "total": 50,
+            "payment_mode": "udhaar",
+        })
+        self.assertEqual(udhaar_bill.status_code, 200)
+        self.assertTrue(udhaar_bill.json()[0].get("ledger_synced"))
+        custs_after = self.client.get("/api/customers", headers=self.owner_headers).json()
+        suresh = next(c for c in custs_after if c["name"] == "Suresh Bhai")
+        self.assertEqual(suresh["balance"], 50.0)
 
         # Global logout revokes existing token version immediately
         reg3 = self.client.post("/api/auth/register", json={

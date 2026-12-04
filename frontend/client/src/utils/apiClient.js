@@ -22,7 +22,7 @@ export async function apiFetchWithAuth(url, options = {}, { token, refreshToken,
       if (refRes.ok) {
         const data = await refRes.json();
         if (data?.token) {
-          onTokenRefreshed?.(data.token);
+          onTokenRefreshed?.(data.token, data.refreshToken || null);
           const retryHeaders = {
             ...(options.headers || {}),
             Authorization: `Bearer ${data.token}`

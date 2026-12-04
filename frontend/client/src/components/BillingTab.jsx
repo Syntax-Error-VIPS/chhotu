@@ -50,6 +50,12 @@ export default function BillingTab({
   const [promptCustName, setPromptCustName] = useState('');
   const [promptCustPhone, setPromptCustPhone] = useState('');
   const [tenderedInput, setTenderedInput] = useState('');
+  const [taxInclusive, setTaxInclusive] = useState(false);
+  const [upiRefInput, setUpiRefInput] = useState('');
+  const [confirmClearCart, setConfirmClearCart] = useState(false);
+  const [skipWalkinPhone, setSkipWalkinPhone] = useState(() => {
+    try { return window.localStorage.getItem('chhotu_skip_walkin_phone') === '1'; } catch { return false; }
+  });
 
   useEffect(() => {
     const matched = customers.find(c => c.name === orderCustomer);
@@ -85,15 +91,48 @@ export default function BillingTab({
     cart.reduce((sum, it) => {
       const lineTotal = it.price * it.qty;
       const lineShare = subtotal > 0 ? (lineTotal / subtotal) * taxable : 0;
-      return sum + (lineShare * Number(it.gst_rate || 0)) / 100;
+      const rate = Number(it.gst_rate || 0);
+      if (rate <= 0) return sum;
+      return sum + (taxInclusive ? (lineShare * rate) / (100 + rate) : (lineShare * rate) / 100);
     }, 0).toFixed(2)
   );
-  const billGstAmount = Number(((taxable * Number(gstRate || 0)) / 100).toFixed(2));
+  const billGstRate = Number(gstRate || 0);
+  const billGstAmount = billGstRate > 0
+    ? Number((taxInclusive ? (taxable * billGstRate) / (100 + billGstRate) : (taxable * billGstRate) / 100).toFixed(2))
+    : 0;
   const gstAmount = gstMode === 'item' ? itemWiseGstAmount : billGstAmount;
   const effectiveGstRate = gstMode === 'item'
-    ? (taxable > 0 ? Number(((gstAmount / taxable) * 100).toFixed(1)) : 0)
-    : Number(gstRate || 0);
-  const grandTotal = Number((taxable + gstAmount).toFixed(2));
+    ? (taxable > 0 ? Number(((gstAmount / Math.max(1, taxInclusive ? (taxable - gstAmount) : taxable)) * 100).toFixed(1)) : 0)
+    : billGstRate;
+  const grandTotal = taxInclusive ? Number(taxable.toFixed(2)) : Number((taxable + gstAmount).toFixed(2));
+
+  const setExactCartQty = (item, rawVal) => {
+    const parsed = Number(rawVal);
+    if (Number.isNaN(parsed)) return;
+    if (parsed <= 0) {
+      removeFromCart(item.id);
+      return;
+    }
+    const maxStock = Number(item.stock ?? 999);
+    const clamped = Math.min(maxStock, Number(parsed.toFixed(3)));
+    setCart(prev => prev.map(it => (it.id === item.id ? { ...it, qty: clamped } : it)));
+  };
+
+  const toggleCartLineWholesale = (item) => {
+    const ws = Number(item.wholesale_price || 0);
+    if (!(ws > 0)) return;
+    setCart(prev => prev.map(it => {
+      if (it.id !== item.id) return it;
+      const baseRetail = Number(it.retail_price ?? it.price);
+      const nextWs = !it.is_wholesale;
+      return {
+        ...it,
+        retail_price: baseRetail,
+        is_wholesale: nextWs,
+        price: nextWs ? ws : baseRetail
+      };
+    }));
+  };
 
   const paidNow = paymentMode === 'split'
     ? Math.min(grandTotal, Math.max(0, Number(splitCashAmount || 0)))
@@ -174,12 +213,32 @@ export default function BillingTab({
             </button>
           )}
           {cart.length > 0 && (
-            <button
-              onClick={() => { setCart([]); setTenderedInput(''); }}
-              className="text-xs font-medium text-red-600 hover:underline"
-            >
-              {uiLabels.clearAll || 'Clear'}
-            </button>
+            confirmClearCart ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => { setCart([]); setTenderedInput(''); setConfirmClearCart(false); }}
+                  className="text-xs font-semibold text-red-600 hover:underline"
+                >
+                  Confirm Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCart(false)}
+                  className="text-xs text-zinc-400 hover:text-zinc-600"
+                >
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearCart(true)}
+                className="text-xs font-medium text-red-600 hover:underline"
+              >
+                {uiLabels.clearAll || 'Clear'}
+              </button>
+            )
           )}
         </div>
       </div>
@@ -215,24 +274,63 @@ export default function BillingTab({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <SkuBadge name={item.name} imageUrl={item.image_url} category={item.category} />
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold truncate">{item.name}</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-semibold truncate">{item.name}</p>
+                      {Number(item.wholesale_price || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleCartLineWholesale(item)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                            item.is_wholesale
+                              ? 'bg-brand-700 text-white border-brand-700'
+                              : 'border-hairline text-zinc-500 hover:border-brand-600'
+                          }`}
+                          title="Toggle Wholesale Rate"
+                        >
+                          WS ₹{item.wholesale_price}
+                        </button>
+                      )}
+                    </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 numeral">
                       ₹{item.price} × {item.qty} {item.unit}
                       {Number(item.gst_rate) > 0 ? ` • ${item.gst_rate}% GST` : ''}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs font-bold numeral mr-1.5">₹{Number((item.price * item.qty).toFixed(2))}</span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-xs font-bold numeral mr-1">₹{Number((item.price * item.qty).toFixed(2))}</span>
+                  {(item.unit === 'kg' || item.unit === 'litre') && (
+                    <button
+                      type="button"
+                      onClick={() => updateCartQty(item.id, 0.5)}
+                      disabled={item.qty + 0.5 > item.stock}
+                      className="px-1.5 h-7 rounded-md border border-hairline bg-surface text-[10px] font-semibold hover:bg-elevated disabled:opacity-40 numeral"
+                      title={`Add 0.5 ${item.unit}`}
+                    >
+                      +.5
+                    </button>
+                  )}
                   <button
+                    type="button"
                     onClick={() => updateCartQty(item.id, -1)}
                     className="w-7 h-7 rounded-md border border-hairline bg-surface flex items-center justify-center hover:bg-elevated"
                     aria-label={`Decrease ${item.name}`}
                   >
                     <Minus className="w-3 h-3" />
                   </button>
-                  <span className="w-5 text-center text-xs font-semibold numeral">{item.qty}</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0.05"
+                    max={item.stock}
+                    step="any"
+                    value={item.qty}
+                    onChange={(e) => setExactCartQty(item, e.target.value)}
+                    aria-label={`Quantity for ${item.name}`}
+                    className="w-12 h-7 text-center text-xs font-semibold numeral rounded-md border border-hairline bg-surface focus:outline-none focus:border-brand-700"
+                  />
                   <button
+                    type="button"
                     onClick={() => updateCartQty(item.id, 1)}
                     disabled={item.qty >= item.stock}
                     className="w-7 h-7 rounded-md border border-hairline bg-surface flex items-center justify-center hover:bg-elevated disabled:opacity-40"
@@ -274,23 +372,37 @@ export default function BillingTab({
                   {discountMode === 'flat' ? '₹' : '%'}
                 </button>
               </div>
-              <select
-                value={gstMode === 'item' ? 'item' : String(gstRate)}
-                onChange={(e) => {
-                  if (e.target.value === 'item') setGstMode('item');
-                  else {
-                    setGstMode('bill');
-                    setGstRate(Number(e.target.value));
-                  }
-                }}
-                className="ui-input !h-8 text-xs font-medium w-full"
-              >
-                <option value="0">GST 0%</option>
-                <option value="5">Bill GST 5%</option>
-                <option value="12">Bill GST 12%</option>
-                <option value="18">Bill GST 18%</option>
-                <option value="item">Item-wise Slabs</option>
-              </select>
+              <div className="flex items-center gap-1">
+                <select
+                  value={gstMode === 'item' ? 'item' : String(gstRate)}
+                  onChange={(e) => {
+                    if (e.target.value === 'item') setGstMode('item');
+                    else {
+                      setGstMode('bill');
+                      setGstRate(Number(e.target.value));
+                    }
+                  }}
+                  className="ui-input !h-8 text-xs font-medium flex-1"
+                >
+                  <option value="0">GST 0%</option>
+                  <option value="5">Bill GST 5%</option>
+                  <option value="12">Bill GST 12%</option>
+                  <option value="18">Bill GST 18%</option>
+                  <option value="item">Item-wise Slabs</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setTaxInclusive(t => !t)}
+                  className={`h-8 px-2 rounded-lg border text-[11px] font-semibold shrink-0 transition-colors ${
+                    taxInclusive
+                      ? 'bg-brand-700 text-white border-brand-700'
+                      : 'border-hairline bg-elevated text-zinc-600 dark:text-zinc-300'
+                  }`}
+                  title="Toggle whether listed item price already includes GST (MRP inclusive)"
+                >
+                  {taxInclusive ? 'Incl' : '+GST'}
+                </button>
+              </div>
             </div>
 
             <div className="text-xs space-y-1 pt-2 border-t border-hairline">
@@ -298,8 +410,8 @@ export default function BillingTab({
               {discountAmount > 0 && <div className="flex justify-between text-emerald-600"><span>Discount</span><span className="numeral font-medium">-₹{discountAmount}</span></div>}
               {gstAmount > 0 && (
                 <div className="flex justify-between text-zinc-500 dark:text-zinc-400">
-                  <span>{gstMode === 'item' ? 'Item GST' : `GST (${gstRate}%)`}</span>
-                  <span className="numeral font-medium">+₹{gstAmount}</span>
+                  <span>{gstMode === 'item' ? 'Item GST' : `GST (${gstRate}%)`}{taxInclusive ? ' (Incl.)' : ''}</span>
+                  <span className="numeral font-medium">{taxInclusive ? '' : '+'}₹{gstAmount}</span>
                 </div>
               )}
               <div className="flex justify-between items-baseline font-bold text-base pt-1.5 border-t border-hairline">
@@ -396,22 +508,31 @@ export default function BillingTab({
             )}
 
             {paymentMode === 'upi' && paidNow > 0 && (
-              <div className="p-2.5 rounded-lg border border-sky-500/25 bg-sky-500/5 flex items-center gap-3">
-                {isRameshShop ? (
-                  <img
-                    src="/ramesh-upi-qr.jpg"
-                    alt="Ramesh Shop Payment QR"
-                    className="w-14 h-14 rounded-md border border-hairline bg-white p-0.5 object-contain shrink-0"
-                  />
-                ) : (
-                  <QrCode className="w-7 h-7 text-sky-600 shrink-0" />
-                )}
-                <div className="min-w-0 text-xs">
-                  <p className="font-semibold numeral">Collect ₹{paidNow} {isRameshShop ? 'on Store QR' : `on ${upiId}`}</p>
-                  <a href={upiPayUri} className="text-sky-600 font-medium hover:underline">
-                    {isRameshShop ? 'Customer can scan QR or pay on receipt' : 'Open UPI App / Receipt QR'}
-                  </a>
+              <div className="p-2.5 rounded-lg border border-sky-500/25 bg-sky-500/5 space-y-2">
+                <div className="flex items-center gap-3">
+                  {isRameshShop ? (
+                    <img
+                      src="/ramesh-upi-qr.jpg"
+                      alt="Ramesh Shop Payment QR"
+                      className="w-14 h-14 rounded-md border border-hairline bg-white p-0.5 object-contain shrink-0"
+                    />
+                  ) : (
+                    <QrCode className="w-7 h-7 text-sky-600 shrink-0" />
+                  )}
+                  <div className="min-w-0 text-xs flex-1">
+                    <p className="font-semibold numeral">Collect ₹{paidNow} {isRameshShop ? 'on Store QR' : `on ${upiId}`}</p>
+                    <a href={upiPayUri} className="text-sky-600 font-medium hover:underline">
+                      {isRameshShop ? 'Customer can scan QR or pay on receipt' : 'Open UPI App / Receipt QR'}
+                    </a>
+                  </div>
                 </div>
+                <input
+                  type="text"
+                  value={upiRefInput}
+                  onChange={(e) => setUpiRefInput(e.target.value)}
+                  placeholder="Optional UTR / UPI Ref No. (for reconciliation)"
+                  className="ui-input w-full !h-7 text-xs font-mono"
+                />
               </div>
             )}
 
@@ -439,15 +560,32 @@ export default function BillingTab({
                 )}
               </div>
 
-              <input
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder={uiLabels.customerPhonePh || 'Customer mobile / WhatsApp (optional)'}
-                value={customerPhoneInput}
-                onChange={(e) => setCustomerPhoneInput(e.target.value)}
-                className="ui-input w-full !h-8 text-xs"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder={uiLabels.customerPhonePh || 'Customer mobile / WhatsApp (optional)'}
+                  value={customerPhoneInput}
+                  onChange={(e) => setCustomerPhoneInput(e.target.value)}
+                  className="ui-input flex-1 !h-8 text-xs"
+                />
+                {orderCustomer === 'Cash Customer' && (
+                  <label className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 cursor-pointer shrink-0 select-none" title="Skip asking customer mobile on quick walk-in cash bills">
+                    <input
+                      type="checkbox"
+                      checked={skipWalkinPhone}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSkipWalkinPhone(next);
+                        try { window.localStorage.setItem('chhotu_skip_walkin_phone', next ? '1' : '0'); } catch {}
+                      }}
+                      className="rounded border-hairline text-brand-700"
+                    />
+                    Quick
+                  </label>
+                )}
+              </div>
 
               {showQuickCust && (
                 <div className="p-2.5 rounded-lg border border-hairline bg-elevated/60 space-y-2">
@@ -489,7 +627,7 @@ export default function BillingTab({
               <button
                 onClick={async () => {
                   const digits = customerPhoneInput.replace(/\D/g, '');
-                  if (digits.length < 10) {
+                  if (digits.length < 10 && !(skipWalkinPhone && orderCustomer === 'Cash Customer')) {
                     setPromptCustName(orderCustomer === 'Cash Customer' ? '' : orderCustomer);
                     setPromptCustPhone(customerPhoneInput);
                     setPhonePromptModal(true);
@@ -500,6 +638,8 @@ export default function BillingTab({
                     discount: discountAmount,
                     gstRate: effectiveGstRate,
                     gstAmount,
+                    taxInclusive,
+                    upiRef: upiRefInput.trim(),
                     total: grandTotal,
                     paymentMode,
                     paidAmount: paidNow,
@@ -510,6 +650,7 @@ export default function BillingTab({
                     customerPhone: customerPhoneInput.trim()
                   });
                   setTenderedInput('');
+                  setUpiRefInput('');
                   setCustomerPhoneInput('');
                 }}
                 disabled={placingOrder}
@@ -713,6 +854,8 @@ export default function BillingTab({
                 discount: discountAmount,
                 gstRate: effectiveGstRate,
                 gstAmount,
+                taxInclusive,
+                upiRef: upiRefInput.trim(),
                 total: grandTotal,
                 paymentMode,
                 paidAmount: paidNow,
@@ -723,6 +866,7 @@ export default function BillingTab({
                 customerPhone: finalPhone
               });
               setTenderedInput('');
+              setUpiRefInput('');
               setCustomerPhoneInput('');
             }}
             className="w-full max-w-sm ui-surface rounded-xl p-5 space-y-4 shadow-2xl modal-enter"
@@ -769,6 +913,8 @@ export default function BillingTab({
                     discount: discountAmount,
                     gstRate: effectiveGstRate,
                     gstAmount,
+                    taxInclusive,
+                    upiRef: upiRefInput.trim(),
                     total: grandTotal,
                     paymentMode,
                     paidAmount: paidNow,
@@ -779,6 +925,7 @@ export default function BillingTab({
                     customerPhone: ''
                   });
                   setTenderedInput('');
+                  setUpiRefInput('');
                   setCustomerPhoneInput('');
                 }}
                 className="flex-1 h-9 rounded-lg border border-hairline text-xs font-medium hover:bg-elevated"

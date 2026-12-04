@@ -2,10 +2,10 @@
 
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
-from app.api.endpoints.inventory import _get_client, _handle_db_error, _next_id, get_shop_store
+from app.api.endpoints.inventory import _get_client, _handle_db_error, _next_id, get_shop_store, save_local_store
 from app.api.endpoints.operations import record_audit_log
 from app.core.security import get_current_user, require_roles
-from app.schemas.inventory import BatchCreate, StockAdjustmentCreate, SupplierPaymentCreate
+from app.schemas.inventory import BackupRestoreRequest, BatchCreate, StockAdjustmentCreate, SupplierPaymentCreate
 
 router = APIRouter()
 
@@ -96,6 +96,7 @@ async def pay_supplier(
 
     created = {"id": _next_id(), **row, "created_at": datetime.now(timezone.utc).isoformat()}
     get_shop_store(shop_id)["supplier_payments"].insert(0, created)
+    save_local_store(shop_id)
     record_audit_log(shop_id, actor, current_user.get("role", "owner"), "supplier_payment", "supplier", str(created["id"]), {"supplier": row["supplier_name"], "amount": row["amount"]})
     return created
 
@@ -153,6 +154,7 @@ async def add_product_batch(
     prod["cost_price"] = row["cost_price"]
     created = {"id": _next_id(), **row, "created_at": datetime.now(timezone.utc).isoformat()}
     store["batches"].insert(0, created)
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "batch_added", "product", str(product_id), {"batch_no": row["batch_no"], "qty": row["qty"]})
     return created
 
@@ -223,8 +225,51 @@ async def create_stock_adjustment(
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     store["adjustments"].insert(0, entry)
+    save_local_store(shop_id)
     record_audit_log(shop_id, actor, current_user.get("role", "owner"), "stock_adjusted", "product", str(prod["id"]), {"delta": payload.delta, "reason": payload.reason})
     return {"adjustment": entry, "new_stock": next_stock}
+
+
+@router.post("/backup/restore")
+async def restore_shop_backup(
+    payload: BackupRestoreRequest,
+    current_user: dict = Depends(require_roles("owner")),
+):
+    """Restore JSON backup archive to persistent shop database."""
+    shop_id = current_user["shopId"]
+    supabase = _get_client()
+
+    if supabase:
+        try:
+            for tbl, rows in (
+                ("products", payload.products),
+                ("customers", payload.customers),
+                ("ledger", payload.ledger),
+                ("bills", payload.bills),
+                ("orders", payload.orders),
+            ):
+                if rows:
+                    clean_rows = [{**{k: v for k, v in r.items() if k != "id"}, "shop_id": shop_id} for r in rows]
+                    supabase.table(tbl).upsert(clean_rows).execute()
+            record_audit_log(shop_id, current_user.get("name", "Owner"), "owner", "backup_restored", "shop", shop_id)
+            return {"status": "restored", "shopId": shop_id}
+        except Exception as exc:
+            _handle_db_error(exc, "restore_shop_backup")
+
+    store = get_shop_store(shop_id)
+    if payload.products:
+        store["products"] = [{**r, "shop_id": shop_id} for r in payload.products]
+    if payload.customers:
+        store["customers"] = [{**r, "shop_id": shop_id} for r in payload.customers]
+    if payload.ledger:
+        store["ledger"] = [{**r, "shop_id": shop_id} for r in payload.ledger]
+    if payload.bills:
+        store["bills"] = [{**r, "shop_id": shop_id} for r in payload.bills]
+    if payload.orders:
+        store["orders"] = [{**r, "shop_id": shop_id} for r in payload.orders]
+    save_local_store(shop_id)
+    record_audit_log(shop_id, current_user.get("name", "Owner"), "owner", "backup_restored", "shop", shop_id)
+    return {"status": "restored", "shopId": shop_id}
 
 
 @router.get("/backup/export")

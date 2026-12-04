@@ -1,8 +1,17 @@
 import { loadStorage, saveStorage } from '../data/mockData';
-import { createIdempotencyKey } from './apiClient';
+import { apiFetchWithAuth, createIdempotencyKey } from './apiClient';
 
 export function getSyncQueue(shopId) {
   return loadStorage(`chhotu_pos_${shopId}_sync_queue`, []);
+}
+
+export function getFailedSyncQueue(shopId) {
+  return loadStorage(`chhotu_pos_${shopId}_failed_queue`, []);
+}
+
+export function clearFailedSyncQueue(shopId) {
+  saveStorage(`chhotu_pos_${shopId}_failed_queue`, []);
+  return [];
 }
 
 export function enqueueSync(shopId, action) {
@@ -21,27 +30,42 @@ export function removeSyncByOpId(shopId, opId) {
   return next;
 }
 
-export async function flushSyncQueue(shopId, authToken = null) {
+export async function flushSyncQueue(shopId, authToken = null, authOpts = {}) {
   const queue = getSyncQueue(shopId);
-  if (queue.length === 0) return { flushed: 0, remaining: [] };
+  if (queue.length === 0) {
+    return { flushed: 0, remaining: [], failed: getFailedSyncQueue(shopId) };
+  }
 
   const remaining = [];
+  const failed = [...getFailedSyncQueue(shopId)];
   let flushed = 0;
 
   for (const item of queue) {
     try {
       const headers = { 'Content-Type': 'application/json' };
-      if (authToken) headers.Authorization = `Bearer ${authToken}`;
       if (item.idempotencyKey) headers['X-Idempotency-Key'] = item.idempotencyKey;
-      const res = await fetch(item.url, {
-        method: item.method || 'POST',
-        headers,
-        body: item.body ? JSON.stringify(item.body) : undefined
-      });
-      if (!res.ok && res.status >= 500) {
+      const res = await apiFetchWithAuth(
+        item.url,
+        {
+          method: item.method || 'POST',
+          headers,
+          body: item.body ? JSON.stringify(item.body) : undefined
+        },
+        { token: authToken, ...authOpts }
+      );
+      if (res.ok) {
+        flushed += 1;
+      } else if (res.status === 401 || res.status === 429 || res.status >= 500) {
+        // Keep retryable items (transient outage, rate limit, or re-auth needed)
         remaining.push(item);
       } else {
-        flushed += 1;
+        // Surface rejected 4xx mutations cleanly instead of dropping silently
+        const err = await res.json().catch(() => ({}));
+        failed.push({
+          ...item,
+          error: err?.detail || `Rejected (HTTP ${res.status})`,
+          failedAt: new Date().toISOString()
+        });
       }
     } catch {
       remaining.push(item);
@@ -49,5 +73,6 @@ export async function flushSyncQueue(shopId, authToken = null) {
   }
 
   saveStorage(`chhotu_pos_${shopId}_sync_queue`, remaining);
-  return { flushed, remaining };
+  saveStorage(`chhotu_pos_${shopId}_failed_queue`, failed);
+  return { flushed, remaining, failed };
 }

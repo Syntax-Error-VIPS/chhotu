@@ -40,10 +40,12 @@ export default function ProfileTab({
     shopName: currentUser?.shopName || '',
     address: currentUser?.address || '',
     gstin: currentUser?.gstin || '',
-    upiId: currentUser?.upiId || ''
+    upiId: currentUser?.upiId || '',
+    logoUrl: currentUser?.logoUrl || ''
   });
   const [formError, setFormError] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -53,7 +55,8 @@ export default function ProfileTab({
       shopName: currentUser?.shopName || '',
       address: currentUser?.address || '',
       gstin: currentUser?.gstin || '',
-      upiId: currentUser?.upiId || ''
+      upiId: currentUser?.upiId || '',
+      logoUrl: currentUser?.logoUrl || ''
     });
   }, [currentUser]);
 
@@ -65,7 +68,34 @@ export default function ProfileTab({
     || form.address !== (currentUser?.address || '')
     || form.gstin !== (currentUser?.gstin || '')
     || form.upiId !== (currentUser?.upiId || '')
+    || form.logoUrl !== (currentUser?.logoUrl || '')
   );
+
+  const handleLogoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const scale = Math.min(size / img.width, size / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        setForm(prev => ({ ...prev, logoUrl: canvas.toDataURL('image/jpeg', 0.85) }));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const orderLink = `${window.location.origin}/shop/${encodeURIComponent(shopId)}`;
 
@@ -150,14 +180,33 @@ export default function ProfileTab({
             {uiLabels.signOut || 'Sign Out'}
           </button>
           {onLogoutAllDevices && (
-            <button
-              type="button"
-              onClick={onLogoutAllDevices}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-600 hover:text-white text-xs font-semibold transition-colors"
-              title="Revoke sessions on all devices"
-            >
-              Sign Out All
-            </button>
+            confirmLogoutAll ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => { setConfirmLogoutAll(false); onLogoutAllDevices(); }}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+                >
+                  Confirm Revoke All?
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmLogoutAll(false)}
+                  className="px-2.5 py-1.5 rounded-lg border border-hairline text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmLogoutAll(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-600 hover:text-white text-xs font-semibold transition-colors"
+                title="Revoke sessions on all devices"
+              >
+                Sign Out All
+              </button>
+            )
           )}
         </div>
       </div>
@@ -212,7 +261,22 @@ export default function ProfileTab({
             <input type="text" autoComplete="street-address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Market / Street / City" className="ui-input" />
           </div>
 
-          <div className="flex justify-end pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-3">
+              {form.logoUrl && (
+                <img src={form.logoUrl} alt="Shop Logo Preview" className="w-9 h-9 rounded-lg object-cover border border-hairline bg-white" />
+              )}
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hairline bg-canvas hover:bg-surface text-xs font-semibold cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                {form.logoUrl ? 'Change Shop Logo' : 'Upload Shop Logo'}
+                <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+              </label>
+              {form.logoUrl && (
+                <button type="button" onClick={() => setForm(prev => ({ ...prev, logoUrl: '' }))} className="text-xs text-red-500 hover:underline">
+                  Remove
+                </button>
+              )}
+            </div>
             <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 transition-colors">
               <Check className="w-4 h-4" />
               {uiLabels.save || 'Save'} Store Profile

@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from app.core.config import settings
 from app.core.logging_config import logger
-from app.core.security import get_optional_user, rate_limit
+from app.core.security import get_current_user, get_optional_user, rate_limit
 from app.db.supabase_client import get_supabase
 from app.schemas.voice import ParseResponse, VoiceParseRequest
 from app.services.gemini_service import call_gemini_async, transcribe_audio_with_gemini
@@ -660,7 +660,7 @@ def _load_shop_voice_context(shop_id: str, client_catalog: Optional[list] = None
     return catalog, known_customers
 
 
-async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: list):
+async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: list, allow_gemini: bool = True):
     nav_or_query = _parse_navigation_or_query(raw_text, catalog, known_customers)
     if nav_or_query:
         return nav_or_query
@@ -706,7 +706,7 @@ async def _run_voice_pipeline(raw_text: str, catalog: list, known_customers: lis
             "speakResponse": f"माफ़ कीजिए, {', '.join(missing_items)} अभी हमारी इन्वेंट्री में उपलब्ध नहीं है।",
         }
 
-    if settings.GEMINI_API_KEY:
+    if allow_gemini and settings.GEMINI_API_KEY:
         try:
             catalog_summary = "; ".join(
                 [f"{p.get('name', 'Item')} (Price: ₹{p.get('price', 0)}/{p.get('unit', 'unit')})" for p in catalog]
@@ -761,7 +761,7 @@ async def ai_parse_voice(
 ):
     shop_id = (current_user or {}).get("shopId") or req.shop_id or "shop_01"
     catalog, known_customers = _load_shop_voice_context(shop_id, req.catalog)
-    return await _run_voice_pipeline(req.raw_text, catalog, known_customers)
+    return await _run_voice_pipeline(req.raw_text, catalog, known_customers, allow_gemini=bool(current_user))
 
 
 @router.post("/parse-audio", response_model=ParseResponse, dependencies=[Depends(rate_limit("voice_audio", 20, 60))])
@@ -769,7 +769,7 @@ async def ai_parse_audio(
     file: UploadFile = File(...),
     language: str = Form("hi-IN"),
     shop_id: Optional[str] = Form(None),
-    current_user: Optional[dict] = Depends(get_optional_user),
+    current_user: dict = Depends(get_current_user),
 ):
     """Cross-browser audio upload fallback (for iOS Safari / Firefox lacking Web SpeechRecognition)."""
     if not settings.GEMINI_API_KEY:

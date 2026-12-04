@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.api.endpoints.auth import hash_password, verify_password
 from app.core.config import settings
 from app.core.logging_config import logger
-from app.core.security import create_access_token, get_current_user, require_roles
+from app.core.security import create_access_token, get_current_user, rate_limit, require_roles
 from app.db.local_store import load_scope, save_scope
 from app.db.supabase_client import get_supabase
 from app.schemas.inventory import (
@@ -154,7 +154,7 @@ async def add_staff_member(
     return {"id": created["id"], "name": created["name"], "role": created["role"], "active": True}
 
 
-@router.post("/staff/switch-pin")
+@router.post("/staff/switch-pin", dependencies=[Depends(rate_limit("staff_pin", 8, 60))])
 async def switch_staff_pin(
     payload: StaffPinSwitch,
     current_user: dict = Depends(get_current_user),
@@ -181,15 +181,21 @@ async def switch_staff_pin(
     if not matched:
         raise HTTPException(status_code=401, detail="Invalid staff PIN")
 
-    token = create_access_token({
+    staff_claims = {
         "sub": f"staff:{matched['id']}",
         "shopId": shop_id,
         "name": matched["name"],
         "role": matched["role"],
         "email": current_user.get("email", ""),
-    })
+    }
+    token = create_access_token(staff_claims, expires_in_seconds=3600, token_type="access")
+    refresh_token = create_access_token(staff_claims, expires_in_seconds=7 * 86400, token_type="refresh")
     record_audit_log(shop_id, matched["name"], matched["role"], "cashier_switch", "staff", str(matched["id"]))
-    return {"staff": {"id": matched["id"], "name": matched["name"], "role": matched["role"]}, "token": token}
+    return {
+        "staff": {"id": matched["id"], "name": matched["name"], "role": matched["role"]},
+        "token": token,
+        "refreshToken": refresh_token,
+    }
 
 
 def _compute_expected_cash(shop_id: str, opening_float: float, opened_at_iso: str) -> float:

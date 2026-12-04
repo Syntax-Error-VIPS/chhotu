@@ -13,7 +13,10 @@ import {
 import { idbGet, idbSet } from './utils/indexedDb';
 import { apiFetchWithAuth, createIdempotencyKey } from './utils/apiClient';
 import { parseVoiceLocally } from './utils/voiceParser';
-import { getSyncQueue, enqueueSync, removeSyncByOpId, flushSyncQueue } from './utils/offlineSync';
+import {
+  getSyncQueue, getFailedSyncQueue, clearFailedSyncQueue,
+  enqueueSync, removeSyncByOpId, flushSyncQueue
+} from './utils/offlineSync';
 import {
   parseBillItems, exportBillPdf, exportAllBillsPdf, exportInventoryPdf,
   exportDayEndPdf, exportBillsCsv, exportGstr1Csv, exportInventoryCsv, exportLedgerCsv,
@@ -60,6 +63,51 @@ async function sha256Hex(text) {
     // Fallback below
   }
   return `plain:${text}`;
+}
+
+async function pbkdf2Hash(password, existingSalt = null) {
+  try {
+    if (window.crypto?.subtle) {
+      const saltBytes = existingSalt
+        ? null
+        : window.crypto.getRandomValues(new Uint8Array(16));
+      const saltHex = existingSalt || Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      const keyMaterial = await window.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(password),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: new TextEncoder().encode(saltHex),
+          iterations: 100000,
+          hash: 'SHA-256'
+        },
+        keyMaterial,
+        256
+      );
+      const digestHex = Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
+      return `pbkdf2_sha256$${saltHex}$${digestHex}`;
+    }
+  } catch {
+    // WebCrypto unavailable (e.g. non-secure HTTP context)
+  }
+  return await sha256Hex(password);
+}
+
+async function verifyPasswordOffline(password, storedHash) {
+  if (!storedHash) return false;
+  if (String(storedHash).startsWith('pbkdf2_sha256$')) {
+    const parts = String(storedHash).split('$');
+    if (parts.length !== 3) return false;
+    const candidate = await pbkdf2Hash(password, parts[1]);
+    return candidate === storedHash;
+  }
+  const legacy = await sha256Hex(password);
+  return legacy === storedHash;
 }
 
 const TAB_PATHS = {
@@ -149,6 +197,9 @@ export default function App() {
   const [bills, setBills] = useState([]);
   const [orders, setOrders] = useState([]);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [failedSyncCount, setFailedSyncCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [syncStatus, setSyncStatus] = useState(() => (typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced'));
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   // Operations State (Shifts, Staff, Audit, Suppliers, Command Bar)
@@ -194,7 +245,10 @@ export default function App() {
   const authOpts = {
     token: authToken,
     refreshToken,
-    onTokenRefreshed: (newTok) => setAuthToken(newTok)
+    onTokenRefreshed: (newTok, nextRef) => {
+      setAuthToken(newTok);
+      if (nextRef) setRefreshToken(nextRef);
+    }
   };
 
   useEffect(() => {
@@ -262,12 +316,17 @@ export default function App() {
       setBills(Array.isArray(b) ? b : []);
       setOrders(Array.isArray(o) && o.length > 0 ? o : (isDefaultShop ? getMockOrders() : []));
       setPendingSyncCount(getSyncQueue(shopId).length);
+      setFailedSyncCount(getFailedSyncQueue(shopId).length);
       hydratedShopRef.current = shopId;
 
       if (isLoggedIn) {
-        const { remaining } = await flushSyncQueue(shopId, authToken).catch(() => ({ remaining: getSyncQueue(shopId) }));
+        const { remaining, failed } = await flushSyncQueue(shopId, authToken, authOpts).catch(() => ({
+          remaining: getSyncQueue(shopId),
+          failed: getFailedSyncQueue(shopId)
+        }));
         if (!active) return;
         setPendingSyncCount(remaining.length);
+        setFailedSyncCount((failed || []).length);
         fetchAllData();
       }
     })();
@@ -298,16 +357,48 @@ export default function App() {
 
   useEffect(() => {
     const onOnline = async () => {
-      const { flushed, remaining } = await flushSyncQueue(shopId, authToken);
+      setIsOnline(true);
+      const { flushed, remaining, failed } = await flushSyncQueue(shopId, authToken, authOpts);
       setPendingSyncCount(remaining.length);
+      setFailedSyncCount((failed || []).length);
       if (flushed > 0) {
         notifySuccess(`Synced ${flushed} offline change(s) to server.`);
-        fetchAllData();
       }
+      fetchAllData({ silent: true });
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('offline');
     };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [shopId, authToken]);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [shopId, authToken, refreshToken]);
+
+  // Background live poll & window focus refetch for multi-counter / storefront sync
+  useEffect(() => {
+    if (!isLoggedIn || customerOrderPreview || !authToken) return undefined;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        fetchAllData({ silent: true });
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const interval = setInterval(() => {
+      if (navigator.onLine && document.visibilityState === 'visible') {
+        fetchAllData({ silent: true });
+      }
+    }, 30000);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      clearInterval(interval);
+    };
+  }, [isLoggedIn, customerOrderPreview, authToken, shopId]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -339,31 +430,50 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const fetchAllData = async () => {
-    setLoadingData(true);
+  const fetchAllData = async ({ silent = false } = {}) => {
+    if (!silent) setLoadingData(true);
+    setSyncStatus('syncing');
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      if (!silent) setLoadingData(false);
+      return;
+    }
     try {
+      const fetchJson = async (url) => {
+        const res = await apiFetchWithAuth(url, {}, authOpts);
+        return { ok: res.ok, status: res.status, data: res.ok ? await res.json().catch(() => null) : null };
+      };
       const [pRes, cRes, lRes, bRes, oRes, sRes, stRes, aRes] = await Promise.all([
-        apiFetchWithAuth('/api/products', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/customers', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/ledger', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/bills', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/orders', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/shifts/current', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/staff', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null),
-        apiFetchWithAuth('/api/audit-logs', {}, authOpts).then(r => (r.ok ? r.json() : null)).catch(() => null)
+        fetchJson('/api/products').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/customers').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/ledger').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/bills').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/orders').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/shifts/current').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/staff').catch(() => ({ ok: false, status: 0, data: null })),
+        fetchJson('/api/audit-logs').catch(() => ({ ok: false, status: 0, data: null }))
       ]);
-      if (Array.isArray(pRes)) setProducts(pRes);
-      if (Array.isArray(cRes)) setCustomers(cRes);
-      if (Array.isArray(lRes)) setLedger(lRes);
-      if (Array.isArray(bRes)) setBills(bRes.map(b => ({ ...b, items: parseBillItems(b.items) })));
-      if (Array.isArray(oRes)) setOrders(oRes);
-      if (sRes) setShiftInfo(sRes);
-      if (Array.isArray(stRes)) setStaffList(stRes);
-      if (Array.isArray(aRes)) setAuditLogs(aRes);
+      if (Array.isArray(pRes.data)) setProducts(pRes.data);
+      if (Array.isArray(cRes.data)) setCustomers(cRes.data);
+      if (Array.isArray(lRes.data)) setLedger(lRes.data);
+      if (Array.isArray(bRes.data)) setBills(bRes.data.map(b => ({ ...b, items: parseBillItems(b.items) })));
+      if (Array.isArray(oRes.data)) setOrders(oRes.data);
+      if (sRes.data) setShiftInfo(sRes.data);
+      if (Array.isArray(stRes.data)) setStaffList(stRes.data);
+      if (Array.isArray(aRes.data)) setAuditLogs(aRes.data);
+
+      if (pRes.ok && bRes.ok) {
+        setSyncStatus('synced');
+      } else if (pRes.status === 0 || bRes.status === 0) {
+        setSyncStatus('offline');
+      } else {
+        setSyncStatus('error');
+      }
     } catch (e) {
       console.error(e);
+      setSyncStatus('offline');
     } finally {
-      setLoadingData(false);
+      if (!silent) setLoadingData(false);
     }
   };
 
@@ -824,6 +934,8 @@ export default function App() {
     const opIds = [];
 
     let createdBillObj = null;
+    let alreadyLedgerSynced = false;
+    let syncedCustId = customerId;
     if (type === 'credit' && realItems.length > 0 && !skipBillCreation) {
       const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
         shop_id: shopId,
@@ -835,23 +947,37 @@ export default function App() {
         paid_amount: 0,
         udhaar_amount: numericAmt
       });
+      if (billRes.blocked) return null;
       if (billRes.opId) opIds.push(billRes.opId);
-      const createdBillId = Array.isArray(billRes.data) ? billRes.data[0]?.id : billRes.data?.id;
-      createdBillObj = applyOrderLocally(cleanName, realItems, numericAmt, { id: createdBillId, paymentMode: 'udhaar', paidAmount: 0, udhaarAmount: numericAmt });
+      const createdRow = Array.isArray(billRes.data) ? billRes.data[0] : billRes.data;
+      const createdBillId = createdRow?.id;
+      alreadyLedgerSynced = Boolean(createdRow?.ledger_synced);
+      syncedCustId = createdRow?.customer_id || customerId;
+      createdBillObj = applyOrderLocally(cleanName, realItems, createdRow?.total ?? numericAmt, {
+        id: createdBillId,
+        invoice_number: createdRow?.invoice_number,
+        paymentMode: 'udhaar',
+        paidAmount: 0,
+        udhaarAmount: createdRow?.udhaar_amount ?? numericAmt
+      });
     }
 
-    const ledgerRes = await apiWriteOrQueue('/api/ledger', 'POST', {
-      shop_id: shopId,
-      customer_id: customerId,
-      customer_name: cleanName,
-      amount: numericAmt,
-      type,
-      note: note || (type === 'credit' ? 'Udhaar added' : 'Payment received')
-    });
-    if (ledgerRes.opId) opIds.push(ledgerRes.opId);
+    let resolvedId = null;
+    let resolvedCustId = syncedCustId;
+    if (!alreadyLedgerSynced) {
+      const ledgerRes = await apiWriteOrQueue('/api/ledger', 'POST', {
+        shop_id: shopId,
+        customer_id: syncedCustId,
+        customer_name: cleanName,
+        amount: numericAmt,
+        type,
+        note: note || (type === 'credit' ? 'Udhaar added' : 'Payment received')
+      });
+      if (ledgerRes.opId) opIds.push(ledgerRes.opId);
+      resolvedId = ledgerRes.data?.id;
+      resolvedCustId = ledgerRes.data?.customer_id || syncedCustId;
+    }
 
-    const resolvedId = ledgerRes.data?.id;
-    const resolvedCustId = ledgerRes.data?.customer_id || customerId;
     if (!skipBillCreation) {
       saveUndoSnapshot(
         `${type === 'credit' ? 'Udhaar +' : 'Payment'} ₹${numericAmt} (${cleanName})`,
@@ -865,16 +991,23 @@ export default function App() {
     return createdBillObj;
   };
 
-  const handleQuickAddCustomer = (name, phone = '') => {
+  const handleQuickAddCustomer = async (name, phone = '') => {
     const clean = (name || '').trim();
     if (!clean) return null;
     const existing = customers.find(c => c.name.toLowerCase() === clean.toLowerCase());
     if (existing) {
+      if (phone.trim() && phone.trim() !== existing.phone) {
+        await handleUpdateCustomerPhone(existing.id, phone.trim());
+      }
       setOrderCustomer(existing.name);
       return existing;
     }
-    const created = { id: Date.now(), name: clean, phone: phone.trim() || 'N/A', balance: 0 };
-    setCustomers(prev => [created, ...prev]);
+    const cleanPhone = phone.trim() || 'N/A';
+    const res = await apiWriteOrQueue('/api/customers', 'POST', { name: clean, phone: cleanPhone });
+    const created = (res.data && res.data.id)
+      ? res.data
+      : { id: Date.now(), name: clean, phone: cleanPhone, balance: 0 };
+    setCustomers(prev => [created, ...prev.filter(c => c.id !== created.id)]);
     setOrderCustomer(created.name);
     notifySuccess(`Added customer ${created.name}`);
     return created;
@@ -973,7 +1106,8 @@ export default function App() {
       price: Number((item.price * item.qty).toFixed(2)),
       cost_price: item.cost_price ?? Number((item.price * 0.85).toFixed(2)),
       gst_rate: Number(item.gst_rate || 0),
-      hsn_code: item.hsn_code || ''
+      hsn_code: item.hsn_code || '',
+      is_wholesale: Boolean(item.is_wholesale)
     }));
 
     const totalAmount = totals?.total ?? Number(orderItems.reduce((sum, it) => sum + it.price, 0).toFixed(2));
@@ -986,18 +1120,20 @@ export default function App() {
       ? (customers[0]?.name || 'Credit Customer')
       : requestedName;
     const customerPhone = (totals?.customerPhone || '').trim();
-    if (customerPhone) await upsertCustomerPhone(customerName, customerPhone);
-    const selectedCustObj = customers.find(c => c.name.toLowerCase() === customerName.toLowerCase());
+    const persistedCust = customerPhone ? await upsertCustomerPhone(customerName, customerPhone) : null;
+    const selectedCustObj = persistedCust || customers.find(c => c.name.toLowerCase() === customerName.toLowerCase());
 
     const billRes = await apiWriteOrQueue('/api/bills', 'POST', {
       shop_id: shopId,
       customer_name: customerName,
-      customer_id: selectedCustObj?.id || null,
+      customer_id: (selectedCustObj?.id && selectedCustObj.id < 1000000000000) ? selectedCustObj.id : null,
       items: orderItems,
       subtotal: totals?.subtotal ?? totalAmount,
       discount: totals?.discount ?? 0,
       gst_rate: totals?.gstRate ?? 0,
       gst_amount: totals?.gstAmount ?? 0,
+      tax_inclusive: Boolean(totals?.taxInclusive),
+      upi_ref: totals?.upiRef || '',
       payment_mode: mode,
       paid_amount: paidAmount,
       udhaar_amount: udhaarAmount,
@@ -1027,21 +1163,37 @@ export default function App() {
       cgst_amount: createdRow?.cgst_amount,
       sgst_amount: createdRow?.sgst_amount,
       igst_amount: createdRow?.igst_amount,
+      upi_ref: createdRow?.upi_ref || totals?.upiRef || '',
+      tax_inclusive: Boolean(createdRow?.tax_inclusive ?? totals?.taxInclusive),
       paymentMode: mode,
       paidAmount,
       udhaarAmount
     });
 
     if (mode === 'udhaar' || (mode === 'split' && udhaarAmount > 0)) {
-      await recordUdhaarTransaction({
-        customerId: selectedCustObj?.id || null,
-        customerName,
-        amount: mode === 'udhaar' ? totalAmount : udhaarAmount,
-        type: 'credit',
-        note: mode === 'split' ? `Split Bill #${createdBillId || 'POS'} (Paid ₹${paidAmount})` : `Bill #${createdBillId || 'POS'} (${orderItems.length} items)`,
-        orderItems,
-        skipBillCreation: true
-      });
+      const creditAmt = mode === 'udhaar' ? (createdRow?.total ?? totalAmount) : udhaarAmount;
+      if (createdRow?.ledger_synced) {
+        applyUdhaarLocally(
+          customerName,
+          creditAmt,
+          'credit',
+          `Bill ${createdRow?.invoice_number || `#${createdBillId}`}`,
+          null,
+          createdRow?.customer_id || selectedCustObj?.id || null
+        );
+        notifySuccess(`Bill generated & added ₹${creditAmt} Udhaar for ${customerName}`);
+        speak(`${customerName} के खाते में ₹${creditAmt} उधार जोड़ा गया।`);
+      } else {
+        await recordUdhaarTransaction({
+          customerId: selectedCustObj?.id || null,
+          customerName,
+          amount: creditAmt,
+          type: 'credit',
+          note: mode === 'split' ? `Split Bill #${createdBillId || 'POS'} (Paid ₹${paidAmount})` : `Bill #${createdBillId || 'POS'} (${orderItems.length} items)`,
+          orderItems,
+          skipBillCreation: true
+        });
+      }
     } else {
       notifySuccess(`Bill generated (${orderItems.length} items) • ₹${totalAmount}`);
       speak(`${orderItems.length} आइटम का ₹${totalAmount} का बिल बन गया है।`);
@@ -1233,6 +1385,7 @@ export default function App() {
     const res = await apiWriteOrQueue('/api/staff/switch-pin', 'POST', { pin }, { allowQueue: false });
     if (res.data?.token && res.data?.staff) {
       setAuthToken(res.data.token);
+      if (res.data.refreshToken) setRefreshToken(res.data.refreshToken);
       setCurrentUser(prev => ({ ...prev, name: res.data.staff.name, role: res.data.staff.role }));
       notifySuccess(`Counter switched to ${res.data.staff.name} (${res.data.staff.role})`);
       setOpsModalMode(null);
@@ -1421,14 +1574,21 @@ export default function App() {
     notifySuccess('Profile details saved.');
   };
 
-  const handleImportBackupJson = (data) => {
+  const handleImportBackupJson = async (data) => {
     saveUndoSnapshot('Restore JSON Backup');
     if (Array.isArray(data.products)) setProducts(data.products);
     if (Array.isArray(data.customers)) setCustomers(data.customers);
     if (Array.isArray(data.ledger)) setLedger(data.ledger);
     if (Array.isArray(data.bills)) setBills(data.bills);
     if (Array.isArray(data.orders)) setOrders(data.orders);
-    notifySuccess('Store backup restored!');
+    await apiWriteOrQueue('/api/backup/restore', 'POST', {
+      products: Array.isArray(data.products) ? data.products : [],
+      customers: Array.isArray(data.customers) ? data.customers : [],
+      ledger: Array.isArray(data.ledger) ? data.ledger : [],
+      bills: Array.isArray(data.bills) ? data.bills : [],
+      orders: Array.isArray(data.orders) ? data.orders : []
+    });
+    notifySuccess('Store backup restored & synced!');
   };
 
   const handleSignup = async (e) => {
@@ -1446,7 +1606,7 @@ export default function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        const pwHash = await sha256Hex(signupInput.password);
+        const pwHash = await pbkdf2Hash(signupInput.password);
         const user = { ...data.user, passwordHash: pwHash };
         setRegisteredUsers(prev => [...prev, user]);
         setCurrentUser(user);
@@ -1468,7 +1628,7 @@ export default function App() {
       // Offline fallback below
     }
 
-    const pwHash = await sha256Hex(signupInput.password);
+    const pwHash = await pbkdf2Hash(signupInput.password);
     const newUser = {
       name: signupInput.name.trim(),
       shopName: signupInput.shopName.trim(),
@@ -1515,17 +1675,19 @@ export default function App() {
       // Offline fallback below
     }
 
-    const pwHash = await sha256Hex(loginInput.password);
     const ident = loginInput.identifier.trim().toLowerCase();
     const candidates = [...registeredUsers, DEFAULT_USER];
-    const found = candidates.find(u => {
+    let found = null;
+    for (const u of candidates) {
       const matchIdent = u.phone === loginInput.identifier.trim() || u.email?.toLowerCase() === ident;
-      if (!matchIdent) return false;
-      if (u.passwordHash) return u.passwordHash === pwHash;
-      return u.password === loginInput.password;
-    });
+      if (!matchIdent) continue;
+      if (u.passwordHash && (await verifyPasswordOffline(loginInput.password, u.passwordHash))) {
+        found = u;
+        break;
+      }
+    }
     if (found) {
-      const { password: _omit, ...safeUser } = found;
+      const { passwordHash: _omitHash, ...safeUser } = found;
       setCurrentUser(safeUser);
       setIsLoggedIn(true);
     } else {
@@ -1674,7 +1836,7 @@ export default function App() {
       {/* Desktop Persistent Sidebar */}
       <aside className="hidden md:flex md:w-60 lg:w-64 md:flex-col md:sticky md:top-0 md:h-screen bg-surface border-r border-hairline shrink-0">
         <div className="px-4 py-3.5 border-b border-hairline flex items-center gap-3">
-          <BrandMark />
+          <BrandMark logoUrl={currentUser?.logoUrl || ''} />
           <div className="min-w-0">
             <h1 className="text-sm font-bold truncate">{currentUser?.shopName || 'Chhotu POS'}</h1>
             <p className="text-[11px] text-slate-500 truncate">{currentUser?.name} • {(currentUser?.role || 'owner').toUpperCase()}</p>
@@ -1776,7 +1938,7 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-4">
         <header className="sticky top-0 z-30 bg-surface/90 border-b border-hairline px-4 md:px-6 py-2.5 flex items-center justify-between gap-3 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="md:hidden"><BrandMark size="sm" /></div>
+            <div className="md:hidden"><BrandMark size="sm" logoUrl={currentUser?.logoUrl || ''} /></div>
             <div className="min-w-0">
               <h2 className="text-base font-bold truncate">
                 {sidebarNav.find(t => t.id === activeTab)?.label || 'Counter'}
@@ -1796,18 +1958,48 @@ export default function App() {
               <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-hairline">Ctrl+K</kbd>
             </button>
 
-            {pendingSyncCount > 0 ? (
+            {failedSyncCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const failedList = getFailedSyncQueue(shopId);
+                  setErrorMsg(failedList.map(f => `${f.url}: ${f.error}`).join(' | '));
+                  clearFailedSyncQueue(shopId);
+                  setFailedSyncCount(0);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold numeral"
+                title="View rejected offline mutations & dismiss"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Failed ({failedSyncCount})
+              </button>
+            ) : pendingSyncCount > 0 ? (
               <button
                 type="button"
                 onClick={async () => {
-                  const { flushed, remaining } = await flushSyncQueue(shopId, authToken);
+                  const { flushed, remaining, failed } = await flushSyncQueue(shopId, authToken, authOpts);
                   setPendingSyncCount(remaining.length);
+                  setFailedSyncCount((failed || []).length);
                   if (flushed > 0) notifySuccess(`Synced ${flushed} item(s).`);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-semibold numeral"
               >
                 <CloudOff className="w-3.5 h-3.5" />
                 Sync ({pendingSyncCount})
+              </button>
+            ) : !isOnline || syncStatus === 'offline' ? (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-600 bg-amber-500/10">
+                <CloudOff className="w-3.5 h-3.5" />
+                Offline
+              </span>
+            ) : syncStatus === 'error' ? (
+              <button
+                type="button"
+                onClick={() => fetchAllData()}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-600 bg-red-500/10 hover:bg-red-500/15"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Sync Error
               </button>
             ) : (
               <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-600 bg-emerald-500/10">

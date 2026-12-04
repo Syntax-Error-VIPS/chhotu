@@ -26,6 +26,7 @@ export default function OrdersTab({
   const [viewStyle, setViewStyle] = useState('cards'); // cards | table
   const [returningBill, setReturningBill] = useState(null);
   const [returnQuantities, setReturnQuantities] = useState({});
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState(null);
 
   useEffect(() => {
     if (!returningBill) return undefined;
@@ -157,14 +158,33 @@ export default function OrdersTab({
                     </div>
                   )}
                   <div className="flex gap-2 justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onCancelOrder(order.id)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-hairline text-xs font-semibold text-slate-500 hover:text-red-500 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      {uiLabels.cancel || 'Cancel'}
-                    </button>
+                    {confirmCancelOrderId === order.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => { setConfirmCancelOrderId(null); onCancelOrder(order.id); }}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+                        >
+                          Confirm Cancel?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelOrderId(null)}
+                          className="px-2.5 py-1.5 rounded-lg border border-hairline text-xs text-slate-500"
+                        >
+                          Keep
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelOrderId(order.id)}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-hairline text-xs font-semibold text-slate-500 hover:text-red-500 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        {uiLabels.cancel || 'Cancel'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onCompleteOrder(order)}

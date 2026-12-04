@@ -3,7 +3,7 @@ export const DEFAULT_USER = {
   shopName: "Ramesh Kirana Store",
   email: "ramesh@kirana.com",
   phone: "9876543210",
-  password: "password123",
+  passwordHash: "pbkdf2_sha256$c8a1f39b0d42e71590b4c2e8a7d6f102$07e3c0ed204e1728999bf84de25111783d8a04a5d1f4a5a57aebb87b16b25d70",
   gstin: "07AAAAA0000A1Z5",
   upiId: "rameshkirana@upi",
   address: "Main Market, Shop #01",

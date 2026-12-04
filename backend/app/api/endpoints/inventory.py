@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import secrets
 import time
@@ -9,11 +10,12 @@ from app.api.endpoints.operations import record_audit_log
 from app.core.config import settings
 from app.core.logging_config import logger
 from app.core.security import get_current_user, get_redis_client, rate_limit, require_roles
-from app.db.local_store import load_scope, save_scope
+from app.db.local_store import load_shop_scope, save_shop_scope
 from app.db.supabase_client import get_supabase
 from app.schemas.inventory import (
     BillCreate,
     BulkImportRequest,
+    CustomerCreate,
     CustomerUpdate,
     LedgerCreate,
     OrderCreate,
@@ -22,6 +24,17 @@ from app.schemas.inventory import (
     ProductUpdate,
     PurchaseCreate,
 )
+
+
+def _dec(val: object) -> Decimal:
+    try:
+        return Decimal(str(val if val is not None else 0))
+    except Exception:
+        return Decimal("0")
+
+
+def _money(val: object) -> float:
+    return float(_dec(val).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 router = APIRouter()
 
@@ -48,13 +61,19 @@ STARTER_KIRANA_CATALOG = [
     {"name": "Besan", "hindi_name": "बेसन", "price": 85, "cost_price": 71, "unit": "kg", "stock": 18, "category": "Staples", "expiry": "2027-01-28", "barcode": "890100000020", "gst_rate": 0, "hsn_code": "1106", "image_url": ""},
 ]
 
-_SHOP_STORES: dict[str, dict] = load_scope("stores", {})
+_SHOP_STORES: dict[str, dict] = {}
 _IDEMPOTENCY_CACHE: dict[tuple[str, str], dict] = {}
 _SEQ = int(time.time() * 1000)
 
 
+def save_local_store(shop_id: str) -> None:
+    if shop_id in _SHOP_STORES:
+        save_shop_scope(shop_id, _SHOP_STORES[shop_id])
+
+
 def save_local_stores() -> None:
-    save_scope("stores", _SHOP_STORES)
+    for sid in list(_SHOP_STORES.keys()):
+        save_shop_scope(sid, _SHOP_STORES[sid])
 
 
 def _next_id() -> int:
@@ -65,7 +84,10 @@ def _next_id() -> int:
 
 def get_shop_store(shop_id: str) -> dict:
     if shop_id not in _SHOP_STORES:
-        if shop_id == "shop_01":
+        persisted = load_shop_scope(shop_id, None)
+        if isinstance(persisted, dict):
+            _SHOP_STORES[shop_id] = persisted
+        elif shop_id == "shop_01":
             now_iso = datetime.now(timezone.utc).isoformat()
             _SHOP_STORES[shop_id] = {
                 "products": [
@@ -153,6 +175,7 @@ def _apply_list_query(
     q: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    since: Optional[str] = None,
     offset: int = 0,
     limit: Optional[int] = None,
     search_fields: tuple[str, ...] = ("name", "customer_name", "invoice_number"),
@@ -164,6 +187,8 @@ def _apply_list_query(
             r for r in out
             if any(needle in str(r.get(f) or "").lower() for f in search_fields)
         ]
+    if since:
+        out = [r for r in out if str(r.get("created_at") or r.get("date") or "") > since]
     if from_date:
         out = [r for r in out if str(r.get("date") or r.get("created_at") or "")[:10] >= from_date]
     if to_date:
@@ -222,55 +247,68 @@ def _compute_server_bill_math(
 ) -> dict:
     catalog_by_name = {(p.get("name") or "").strip().lower(): p for p in catalog}
     reconciled_items: list[dict] = []
-    subtotal = 0.0
+    subtotal_dec = Decimal("0")
 
     for it in data.items:
         d = it.model_dump()
-        qty = float(d.get("qty") or 0)
+        qty_dec = _dec(d.get("qty") or 0)
         cat_match = catalog_by_name.get((d.get("name") or "").strip().lower())
-        if cat_match and not data.is_return and float(cat_match.get("price") or 0) > 0:
-            unit_price = float(cat_match["price"])
-            wholesale = float(cat_match.get("wholesale_price") or 0)
-            submitted_unit = round(float(d.get("price") or 0) / qty, 2) if qty > 0 else unit_price
-            # Honor wholesale price if explicitly matched, otherwise authoritative catalog retail price
-            authoritative_unit = wholesale if (wholesale > 0 and abs(submitted_unit - wholesale) <= 0.05) else unit_price
-            d["price"] = round(authoritative_unit * qty, 2)
+        if cat_match and not data.is_return and _dec(cat_match.get("price") or 0) > 0:
+            unit_price = _dec(cat_match["price"])
+            wholesale = _dec(cat_match.get("wholesale_price") or 0)
+            submitted_unit = (_dec(d.get("price") or 0) / qty_dec) if qty_dec > 0 else unit_price
+            use_wholesale = wholesale > 0 and (bool(d.get("is_wholesale")) or abs(submitted_unit - wholesale) <= Decimal("0.05"))
+            authoritative_unit = wholesale if use_wholesale else unit_price
+            line_price = _money(authoritative_unit * qty_dec)
+            d["price"] = line_price
+            d["is_wholesale"] = bool(use_wholesale)
             d["gst_rate"] = float(cat_match.get("gst_rate") or d.get("gst_rate") or 0.0)
             if not d.get("hsn_code") and cat_match.get("hsn_code"):
                 d["hsn_code"] = cat_match["hsn_code"]
-        subtotal += float(d.get("price") or 0)
+        subtotal_dec += _dec(d.get("price") or 0)
         reconciled_items.append(d)
 
     if not reconciled_items:
-        subtotal = float(data.subtotal if data.subtotal is not None else data.total)
+        subtotal_dec = _dec(data.subtotal if data.subtotal is not None else data.total)
 
-    subtotal = round(max(0.0, subtotal), 2)
-    discount = round(min(subtotal, max(0.0, float(data.discount or 0.0))), 2)
-    taxable = round(max(0.0, subtotal - discount), 2)
+    subtotal_val = _money(max(Decimal("0"), subtotal_dec))
+    subtotal_q = _dec(subtotal_val)
+    discount_q = min(subtotal_q, max(Decimal("0"), _dec(data.discount or 0)))
+    discount_val = _money(discount_q)
+    taxable_q = max(Decimal("0"), subtotal_q - discount_q)
 
+    tax_inclusive = bool(getattr(data, "tax_inclusive", False))
     has_item_rates = any(float(it.get("gst_rate") or 0) > 0 for it in reconciled_items)
-    if has_item_rates and subtotal > 0:
-        gst_amount = round(
-            sum(
-                ((float(it.get("price") or 0) / subtotal) * taxable) * float(it.get("gst_rate") or 0) / 100.0
-                for it in reconciled_items
-            ),
-            2,
-        )
-        effective_rate = round((gst_amount / taxable) * 100.0, 2) if taxable > 0 else 0.0
+
+    if has_item_rates and subtotal_q > 0:
+        gst_dec = Decimal("0")
+        for it in reconciled_items:
+            line_share = (_dec(it.get("price") or 0) / subtotal_q) * taxable_q
+            rate = _dec(it.get("gst_rate") or 0)
+            if tax_inclusive and rate > 0:
+                gst_dec += (line_share * rate) / (Decimal("100") + rate)
+            else:
+                gst_dec += (line_share * rate) / Decimal("100")
+        gst_amount = _money(gst_dec)
+        base_for_rate = (taxable_q - _dec(gst_amount)) if tax_inclusive else taxable_q
+        effective_rate = _money((_dec(gst_amount) / base_for_rate) * Decimal("100")) if base_for_rate > 0 else 0.0
     elif float(data.gst_rate or 0) > 0:
         effective_rate = float(data.gst_rate or 0)
-        gst_amount = round((taxable * effective_rate) / 100.0, 2)
+        rate_dec = _dec(effective_rate)
+        if tax_inclusive:
+            gst_amount = _money((taxable_q * rate_dec) / (Decimal("100") + rate_dec))
+        else:
+            gst_amount = _money((taxable_q * rate_dec) / Decimal("100"))
     else:
         effective_rate = 0.0
         gst_amount = 0.0
 
-    total = round(taxable + gst_amount, 2)
+    total = _money(taxable_q) if tax_inclusive else _money(taxable_q + _dec(gst_amount))
     buyer_gstin = (data.buyer_gstin or "").strip().upper()
     buyer_state = (data.buyer_state_code or (buyer_gstin[:2] if len(buyer_gstin) >= 2 and buyer_gstin[:2].isdigit() else "") or seller_state_code).strip()
     if buyer_state == seller_state_code:
-        cgst = round(gst_amount / 2.0, 2)
-        sgst = round(gst_amount - cgst, 2)
+        cgst = _money(_dec(gst_amount) / Decimal("2"))
+        sgst = _money(_dec(gst_amount) - _dec(cgst))
         igst = 0.0
     else:
         cgst = 0.0
@@ -279,8 +317,8 @@ def _compute_server_bill_math(
 
     return {
         "items": reconciled_items,
-        "subtotal": subtotal,
-        "discount": discount,
+        "subtotal": subtotal_val,
+        "discount": discount_val,
         "gst_rate": effective_rate,
         "gst_amount": gst_amount,
         "cgst_amount": cgst,
@@ -288,6 +326,7 @@ def _compute_server_bill_math(
         "igst_amount": igst,
         "buyer_gstin": buyer_gstin,
         "buyer_state_code": buyer_state,
+        "tax_inclusive": tax_inclusive,
         "total": total,
     }
 
@@ -422,6 +461,8 @@ async def track_public_order(tracking_code: str):
                 return res.data[0]
         except Exception as exc:
             _handle_db_error(exc, "track_public_order")
+    if "shop_01" not in _SHOP_STORES:
+        get_shop_store("shop_01")
     for store in _SHOP_STORES.values():
         for o in store["orders"]:
             if str(o.get("tracking_code") or "").upper() == code:
@@ -455,7 +496,7 @@ async def get_products(
 
 
 @router.post("/products")
-async def add_product(data: ProductCreate, current_user: dict = Depends(get_current_user)):
+async def add_product(data: ProductCreate, current_user: dict = Depends(require_roles("owner", "manager"))):
     shop_id = current_user["shopId"]
     payload = _product_payload(data, shop_id)
     supabase = _get_client()
@@ -469,6 +510,7 @@ async def add_product(data: ProductCreate, current_user: dict = Depends(get_curr
             _handle_db_error(exc, "add_product")
     item = {"id": _next_id(), **payload}
     get_shop_store(shop_id)["products"].insert(0, item)
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "product_created", "product", str(item["id"]), {"name": payload["name"]})
     return [item]
 
@@ -493,6 +535,7 @@ async def install_starter_catalog(current_user: dict = Depends(require_roles("ow
         item = {"id": _next_id(), **r}
         store.append(item)
         created.append(item)
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "starter_catalog_loaded", "product", "", {"count": len(created)})
     return {"imported": len(created), "products": created}
 
@@ -519,6 +562,7 @@ async def bulk_import_products(
         item = {"id": _next_id(), **r}
         store.insert(0, item)
         created.append(item)
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "bulk_import", "product", "", {"count": len(created)})
     return {"imported": len(created), "products": created}
 
@@ -527,7 +571,7 @@ async def bulk_import_products(
 async def update_product(
     product_id: int,
     data: ProductUpdate,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_roles("owner", "manager")),
 ):
     shop_id = current_user["shopId"]
     updates = {k: v for k, v in data.model_dump().items() if v is not None}
@@ -549,6 +593,7 @@ async def update_product(
     for prod in get_shop_store(shop_id)["products"]:
         if prod["id"] == product_id:
             prod.update(updates)
+            save_local_store(shop_id)
             record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "product_updated", "product", str(product_id), updates)
             return [prod]
     raise HTTPException(status_code=404, detail="Product not found for this shop")
@@ -564,6 +609,54 @@ async def get_customers(current_user: dict = Depends(get_current_user)):
         except Exception as exc:
             _handle_db_error(exc, "get_customers")
     return get_shop_store(shop_id)["customers"]
+
+
+@router.post("/customers")
+async def create_customer(
+    data: CustomerCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Create or return existing customer by name so counter quick-adds persist server-side."""
+    shop_id = current_user["shopId"]
+    clean_name = data.name.strip()
+    clean_phone = (data.phone or "N/A").strip() or "N/A"
+    clean_gstin = (data.gstin or "").strip().upper()
+    row = {
+        "name": clean_name,
+        "phone": clean_phone,
+        "gstin": clean_gstin,
+        "credit_limit": float(data.credit_limit or 0.0),
+        "due_date": data.due_date,
+        "balance": 0.0,
+        "shop_id": shop_id,
+    }
+    supabase = _get_client()
+    if supabase:
+        try:
+            existing = supabase.table("customers").select("*").eq("shop_id", shop_id).ilike("name", clean_name).limit(1).execute()
+            if existing.data:
+                cust = existing.data[0]
+                if clean_phone != "N/A" and cust.get("phone") != clean_phone:
+                    upd = supabase.table("customers").update({"phone": clean_phone}).eq("id", cust["id"]).eq("shop_id", shop_id).execute()
+                    return upd.data[0] if upd.data else cust
+                return cust
+            res = supabase.table("customers").insert(row).execute()
+            if res.data:
+                return res.data[0]
+        except Exception as exc:
+            _handle_db_error(exc, "create_customer")
+
+    store = get_shop_store(shop_id)
+    existing_local = next((c for c in store["customers"] if c["name"].lower() == clean_name.lower()), None)
+    if existing_local:
+        if clean_phone != "N/A":
+            existing_local["phone"] = clean_phone
+            save_local_store(shop_id)
+        return existing_local
+    created = {"id": _next_id(), **row}
+    store["customers"].insert(0, created)
+    save_local_store(shop_id)
+    return created
 
 
 @router.put("/customers/{customer_id}")
@@ -598,6 +691,7 @@ async def update_customer(
 
 @router.get("/ledger")
 async def get_ledger(
+    since: Optional[str] = Query(default=None),
     limit: Optional[int] = Query(default=None, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
@@ -607,10 +701,10 @@ async def get_ledger(
     if supabase:
         try:
             rows = _select_by_shop_strict(supabase, "ledger", shop_id)
-            return _apply_list_query(rows, offset=offset, limit=limit)
+            return _apply_list_query(rows, since=since, offset=offset, limit=limit)
         except Exception as exc:
             _handle_db_error(exc, "get_ledger")
-    return _apply_list_query(get_shop_store(shop_id)["ledger"], offset=offset, limit=limit)
+    return _apply_list_query(get_shop_store(shop_id)["ledger"], since=since, offset=offset, limit=limit)
 
 
 @router.post("/ledger")
@@ -706,6 +800,7 @@ async def add_ledger(data: LedgerCreate, current_user: dict = Depends(get_curren
         "created_at": datetime.now(timezone.utc).isoformat(),
         "shop_id": shop_id,
     })
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), f"ledger_{entry_type}", "ledger", str(entry_id), {"customer": cust["name"], "amount": amount})
     return {"status": "success", "id": entry_id, "customer_id": cust["id"], "new_balance": cust["balance"]}
 
@@ -751,6 +846,7 @@ async def delete_ledger_entry(
         if cust:
             bal = float(cust.get("balance") or 0)
             cust["balance"] = round(max(0.0, bal - amt) if entry.get("type") == "credit" else bal + amt, 2)
+        save_local_store(shop_id)
         record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "ledger_deleted", "ledger", str(entry_id))
     return {"status": "deleted", "id": entry_id}
 
@@ -760,6 +856,7 @@ async def get_bills(
     q: Optional[str] = Query(default=None),
     from_date: Optional[str] = Query(default=None),
     to_date: Optional[str] = Query(default=None),
+    since: Optional[str] = Query(default=None),
     limit: Optional[int] = Query(default=None, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
@@ -769,10 +866,10 @@ async def get_bills(
     if supabase:
         try:
             rows = _select_by_shop_strict(supabase, "bills", shop_id)
-            return _apply_list_query(rows, q=q, from_date=from_date, to_date=to_date, offset=offset, limit=limit, search_fields=("customer_name", "invoice_number", "payment_mode"))
+            return _apply_list_query(rows, q=q, from_date=from_date, to_date=to_date, since=since, offset=offset, limit=limit, search_fields=("customer_name", "invoice_number", "payment_mode"))
         except Exception as exc:
             _handle_db_error(exc, "get_bills")
-    return _apply_list_query(get_shop_store(shop_id)["bills"], q=q, from_date=from_date, to_date=to_date, offset=offset, limit=limit, search_fields=("customer_name", "invoice_number", "payment_mode"))
+    return _apply_list_query(get_shop_store(shop_id)["bills"], q=q, from_date=from_date, to_date=to_date, since=since, offset=offset, limit=limit, search_fields=("customer_name", "invoice_number", "payment_mode"))
 
 
 def _validate_return_quantities(shop_id: str, original_bill_id: int, return_items: list[dict], supabase) -> None:
@@ -851,6 +948,17 @@ async def create_bill(
     items_list = math["items"]
     total = math["total"]
 
+    if not data.is_return:
+        catalog_map = {(p.get("name") or "").strip().lower(): p for p in catalog}
+        for it in items_list:
+            cat_match = catalog_map.get((it.get("name") or "").strip().lower())
+            req_qty = float(it.get("qty") or 0)
+            if cat_match and float(cat_match.get("stock") or 0) + 1e-6 < req_qty:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for {cat_match.get('name')} (only {cat_match.get('stock', 0)} {cat_match.get('unit', 'unit')} left)",
+                )
+
     paid_amount = float(data.paid_amount if data.paid_amount is not None else (0.0 if data.payment_mode == "udhaar" else total))
     paid_amount = round(min(total, max(0.0, paid_amount)), 2)
     udhaar_amount = round(max(0.0, total - paid_amount), 2) if data.payment_mode in ("udhaar", "split") else 0.0
@@ -893,6 +1001,8 @@ async def create_bill(
         "igst_amount": math["igst_amount"],
         "buyer_gstin": math["buyer_gstin"],
         "buyer_state_code": math["buyer_state_code"],
+        "tax_inclusive": math["tax_inclusive"],
+        "upi_ref": (data.upi_ref or "").strip(),
         "total": total,
         "payment_mode": data.payment_mode or "cash",
         "paid_amount": paid_amount,
@@ -926,29 +1036,25 @@ async def create_bill(
                     "p_is_return": bill_row["is_return"],
                     "p_cashier_name": cashier_name,
                     "p_idempotency_key": x_idempotency_key,
+                    "p_invoice_number": invoice_number,
+                    "p_original_bill_id": data.original_bill_id,
+                    "p_cgst_amount": bill_row["cgst_amount"],
+                    "p_sgst_amount": bill_row["sgst_amount"],
+                    "p_igst_amount": bill_row["igst_amount"],
+                    "p_buyer_gstin": bill_row["buyer_gstin"],
+                    "p_buyer_state_code": bill_row["buyer_state_code"],
+                    "p_upi_ref": bill_row["upi_ref"],
+                    "p_tax_inclusive": bill_row["tax_inclusive"],
                 }).execute()
                 if rpc_res.data:
                     created_obj = rpc_res.data[0] if isinstance(rpc_res.data, list) else rpc_res.data
-                    # Enrich created row with FY invoice_number & tax splits
-                    try:
-                        upd = supabase.table("bills").update({
-                            "invoice_number": invoice_number,
-                            "original_bill_id": data.original_bill_id,
-                            "cgst_amount": bill_row["cgst_amount"],
-                            "sgst_amount": bill_row["sgst_amount"],
-                            "igst_amount": bill_row["igst_amount"],
-                            "buyer_gstin": bill_row["buyer_gstin"],
-                            "buyer_state_code": bill_row["buyer_state_code"],
-                        }).eq("id", created_obj["id"]).eq("shop_id", shop_id).execute()
-                        if upd.data:
-                            created_obj = upd.data[0]
-                    except Exception:
-                        pass
+                    created_obj["ledger_synced"] = bool(not data.is_return and bill_row["payment_mode"] in ("udhaar", "split") and udhaar_amount > 0)
                     _save_idempotency(shop_id, x_idempotency_key, created_obj)
                     record_audit_log(shop_id, cashier_name, current_user.get("role", "owner"), "bill_return" if data.is_return else "bill_created", "bill", str(created_obj.get("id", "")), {"invoice_number": invoice_number, "total": bill_row["total"], "mode": bill_row["payment_mode"]})
                     return [created_obj]
-            except Exception:
-                pass
+            except Exception as rpc_exc:
+                if "Insufficient stock" in str(rpc_exc):
+                    raise HTTPException(status_code=400, detail=str(rpc_exc))
 
             resp = supabase.table("bills").insert(bill_row).execute()
             for item in items_list:
@@ -962,9 +1068,30 @@ async def create_bill(
                         new_stock = round(max(0.0, curr_stock + stock_sign * qty_sold), 2)
                         supabase.table("products").update({"stock": new_stock}).eq("id", prod["id"]).eq("shop_id", shop_id).execute()
             if resp.data:
-                _save_idempotency(shop_id, x_idempotency_key, resp.data[0])
-                record_audit_log(shop_id, cashier_name, current_user.get("role", "owner"), "bill_return" if data.is_return else "bill_created", "bill", str(resp.data[0].get("id", "")), {"invoice_number": invoice_number, "total": bill_row["total"], "mode": bill_row["payment_mode"]})
-                return resp.data
+                created_obj = resp.data[0]
+                if not data.is_return and bill_row["payment_mode"] in ("udhaar", "split") and udhaar_amount > 0:
+                    cust_id = data.customer_id
+                    cname = bill_row["customer_name"]
+                    c_res = supabase.table("customers").select("*").eq("shop_id", shop_id).ilike("name", cname).limit(1).execute()
+                    if c_res.data:
+                        cust_row = c_res.data[0]
+                        cust_id = cust_row["id"]
+                        new_bal = _money(float(cust_row.get("balance") or 0) + udhaar_amount)
+                        supabase.table("customers").update({"balance": new_bal}).eq("id", cust_id).eq("shop_id", shop_id).execute()
+                    else:
+                        c_ins = supabase.table("customers").insert({"shop_id": shop_id, "name": cname, "phone": "N/A", "balance": udhaar_amount}).execute()
+                        cust_id = c_ins.data[0]["id"] if c_ins.data else None
+                    supabase.table("ledger").insert({
+                        "shop_id": shop_id, "customer_id": cust_id, "customer_name": cname,
+                        "amount": udhaar_amount, "type": "credit", "note": f"Bill {invoice_number}"
+                    }).execute()
+                    created_obj["ledger_synced"] = True
+                    created_obj["customer_id"] = cust_id
+                _save_idempotency(shop_id, x_idempotency_key, created_obj)
+                record_audit_log(shop_id, cashier_name, current_user.get("role", "owner"), "bill_return" if data.is_return else "bill_created", "bill", str(created_obj.get("id", "")), {"invoice_number": invoice_number, "total": bill_row["total"], "mode": bill_row["payment_mode"]})
+                return [created_obj]
+        except HTTPException:
+            raise
         except Exception as exc:
             _handle_db_error(exc, "create_bill")
 
@@ -975,15 +1102,60 @@ async def create_bill(
         for prod in store["products"]:
             if (prod.get("name") or "").lower() == item_name:
                 prod["stock"] = round(max(0.0, float(prod.get("stock") or 0) + stock_sign * qty_sold), 2)
+                if not data.is_return and qty_sold > 0:
+                    rem = qty_sold
+                    matching_batches = sorted(
+                        [b for b in store["batches"] if b.get("product_id") == prod["id"] and float(b.get("qty") or 0) > 0],
+                        key=lambda b: str(b.get("expiry") or "9999-12-31"),
+                    )
+                    for b in matching_batches:
+                        if rem <= 0:
+                            break
+                        avail = float(b.get("qty") or 0)
+                        take = min(avail, rem)
+                        b["qty"] = round(avail - take, 3)
+                        rem = round(rem - take, 3)
                 break
+
+    ledger_synced = False
+    new_cust_balance = None
+    resolved_cust_id = data.customer_id
+    if not data.is_return and bill_row["payment_mode"] in ("udhaar", "split") and udhaar_amount > 0:
+        cname = bill_row["customer_name"]
+        cust = next(
+            (c for c in store["customers"] if (data.customer_id and c["id"] == data.customer_id) or c["name"].lower() == cname.lower()),
+            None,
+        )
+        if cust:
+            cust["balance"] = _money(float(cust.get("balance") or 0) + udhaar_amount)
+        else:
+            cust = {"id": _next_id(), "name": cname, "phone": "N/A", "gstin": "", "credit_limit": 0.0, "balance": udhaar_amount, "shop_id": shop_id}
+            store["customers"].append(cust)
+        resolved_cust_id = cust["id"]
+        new_cust_balance = cust["balance"]
+        store["ledger"].insert(0, {
+            "id": _next_id(),
+            "customer_id": cust["id"],
+            "customer_name": cust["name"],
+            "amount": udhaar_amount,
+            "type": "credit",
+            "note": f"Bill {invoice_number}",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "shop_id": shop_id,
+        })
+        ledger_synced = True
 
     created = {
         "id": _next_id(),
         **bill_row,
+        "customer_id": resolved_cust_id,
         "items": items_list,
+        "ledger_synced": ledger_synced,
+        **({"new_customer_balance": new_cust_balance} if new_cust_balance is not None else {}),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     store["bills"].insert(0, created)
+    save_local_store(shop_id)
     _save_idempotency(shop_id, x_idempotency_key, created)
     record_audit_log(shop_id, cashier_name, current_user.get("role", "owner"), "bill_return" if data.is_return else "bill_created", "bill", str(created["id"]), {"invoice_number": invoice_number, "total": bill_row["total"], "mode": bill_row["payment_mode"]})
     return [created]
@@ -1042,6 +1214,7 @@ async def delete_bill(
             cust = next((c for c in store["customers"] if c["name"].lower() == (bill.get("customer_name") or "").lower()), None)
             if cust:
                 cust["balance"] = round(max(0.0, float(cust.get("balance") or 0) - udhaar_amt), 2)
+        save_local_store(shop_id)
         record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "bill_deleted", "bill", str(bill_id))
     return {"status": "deleted", "id": bill_id}
 
@@ -1120,6 +1293,7 @@ async def record_purchase(
                 break
     created = {"id": _next_id(), **row, "items": items_list, "created_at": datetime.now(timezone.utc).isoformat()}
     store["purchases"].insert(0, created)
+    save_local_store(shop_id)
     record_audit_log(shop_id, current_user.get("name", "Owner"), current_user.get("role", "owner"), "purchase_recorded", "purchase", str(created["id"]), {"supplier": row["supplier_name"], "total": row["total_amount"]})
     return [created]
 
@@ -1150,21 +1324,30 @@ async def create_order(data: OrderCreate):
     supabase = _get_client()
     catalog = _select_by_shop_strict(supabase, "products", shop_id) if supabase else get_shop_store(shop_id)["products"]
     by_name = {(p.get("name") or "").strip().lower(): p for p in catalog}
-    for it in data.items:
-        match = by_name.get(it.name.strip().lower())
-        if match and float(match.get("stock") or 0) < float(it.qty or 0):
-            raise HTTPException(status_code=400, detail=f"Only {match.get('stock')} {match.get('unit', 'unit')} left for {match.get('name')}")
 
+    verified_items: list[dict] = []
+    verified_total_dec = Decimal("0")
+    for it in data.items:
+        d = it.model_dump()
+        match = by_name.get(it.name.strip().lower())
+        qty_dec = _dec(it.qty or 0)
+        if match:
+            if float(match.get("stock") or 0) + 1e-6 < float(qty_dec):
+                raise HTTPException(status_code=400, detail=f"Only {match.get('stock')} {match.get('unit', 'unit')} left for {match.get('name')}")
+            d["price"] = _money(_dec(match.get("price") or 0) * qty_dec)
+        verified_total_dec += _dec(d.get("price") or 0)
+        verified_items.append(d)
+
+    verified_total = _money(verified_total_dec) if verified_items else _money(data.total)
     tracking_code = f"ORD-{secrets.token_hex(3).upper()}"
-    items_list = [it.model_dump() for it in data.items]
     order_row = {
         "customer_name": data.customer_name.strip(),
         "phone": data.phone or "",
         "delivery_address": (data.delivery_address or "").strip(),
         "delivery_slot": (data.delivery_slot or "").strip(),
         "tracking_code": tracking_code,
-        "items": json.dumps(items_list),
-        "total": float(data.total),
+        "items": json.dumps(verified_items),
+        "total": verified_total,
         "status": "Pending",
         "shop_id": shop_id,
     }
@@ -1182,14 +1365,14 @@ async def create_order(data: OrderCreate):
         "delivery_address": order_row["delivery_address"],
         "delivery_slot": order_row["delivery_slot"],
         "tracking_code": tracking_code,
-        "items": items_list,
-        "total": order_row["total"],
+        "items": verified_items,
+        "total": verified_total,
         "status": "Pending",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "shop_id": shop_id,
     }
     get_shop_store(shop_id)["orders"].insert(0, created)
-    save_local_stores()
+    save_local_store(shop_id)
     return [created]
 
 
@@ -1217,6 +1400,6 @@ async def update_order(
     for o in get_shop_store(shop_id)["orders"]:
         if o["id"] == order_id:
             o["status"] = data.status
-            save_local_stores()
+            save_local_store(shop_id)
             return [o]
     raise HTTPException(status_code=404, detail="Order not found for this shop")

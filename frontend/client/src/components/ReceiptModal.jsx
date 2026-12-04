@@ -12,6 +12,7 @@ export default function ReceiptModal({
   onShareWhatsApp
 }) {
   const [viewMode, setViewMode] = useState('modern'); // modern | thermal
+  const [paperWidth, setPaperWidth] = useState('58'); // 58 | 80
   const [qrSrc, setQrSrc] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
 
@@ -157,7 +158,7 @@ export default function ReceiptModal({
             <div className="p-5 space-y-4">
               <div className={`rounded-xl p-4 text-white flex items-start justify-between gap-3 ${bill.is_return ? 'bg-red-700' : 'bg-brand-700'}`}>
                 <div className="flex items-center gap-3 min-w-0">
-                  <BrandMark size="sm" />
+                  <BrandMark size="sm" logoUrl={currentUser?.logoUrl || ''} />
                   <div className="min-w-0">
                     <h3 className="text-sm font-bold truncate">{shopName}</h3>
                     <p className="text-[11px] text-white/80 truncate">{currentUser?.address || 'Kirana Counter'} • {currentUser?.phone || 'N/A'}</p>
@@ -181,6 +182,7 @@ export default function ReceiptModal({
                     <p className="text-[11px] text-zinc-500 font-mono">Ph: {bill.customer_phone}</p>
                   )}
                   {bill.buyer_gstin && <p className="text-[11px] text-zinc-500 font-mono">Buyer GSTIN: {bill.buyer_gstin}</p>}
+                  {bill.upi_ref && <p className="text-[11px] text-emerald-600 font-mono">UPI UTR: {bill.upi_ref}</p>}
                 </div>
                 <span className={`px-2.5 py-1 rounded-md border text-[11px] font-bold tracking-wider uppercase ${stampTone}`}>
                   {stampLabel}
@@ -288,7 +290,19 @@ export default function ReceiptModal({
               </div>
             </div>
           ) : (
-            <div className="p-6 font-mono text-xs space-y-3 bg-[#FFFDF8] dark:bg-zinc-950/70">
+            <div className={`p-5 font-mono text-xs space-y-3 bg-[#FFFDF8] dark:bg-zinc-950/70 mx-auto ${paperWidth === '58' ? 'max-w-[260px]' : 'max-w-[340px]'}`}>
+              <div className="flex justify-center gap-1.5 print:hidden">
+                {['58', '80'].map(w => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setPaperWidth(w)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-sans font-semibold border ${paperWidth === w ? 'bg-brand-700 text-white border-brand-700' : 'border-hairline text-zinc-500'}`}
+                  >
+                    {w}mm Roll
+                  </button>
+                ))}
+              </div>
               <div className="text-center space-y-1">
                 <p className="text-sm font-bold uppercase">{shopName}</p>
                 {currentUser?.address && <p className="text-[11px] text-zinc-500">{currentUser.address}</p>}
