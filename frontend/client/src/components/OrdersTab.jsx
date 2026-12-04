@@ -98,25 +98,25 @@ export default function OrdersTab({
   return (
     <div className="space-y-5">
       {/* Unified KPI Strip */}
-      <div className="ui-surface px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center divide-x divide-hairline">
-          <div className="pr-5">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Today&apos;s Sales</span>
-            <span className="text-lg font-extrabold numeral">₹{dayEndSummary.salesTotal}</span>
+      <div className="ui-surface p-3.5 sm:px-5 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+        <div className="grid grid-cols-3 divide-x divide-hairline w-full md:w-auto">
+          <div className="pr-3 sm:pr-5">
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 block">Today&apos;s sales</span>
+            <span className="text-base sm:text-lg font-bold numeral">₹{dayEndSummary.salesTotal}</span>
           </div>
-          <div className="px-5">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Est. Profit</span>
-            <span className="text-lg font-extrabold text-emerald-600 numeral">₹{dayEndSummary.estProfit}</span>
+          <div className="px-3 sm:px-5">
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 block">Est. profit</span>
+            <span className={`text-base sm:text-lg font-bold numeral ${dayEndSummary.estProfit > 0 ? 'text-emerald-600' : 'text-zinc-500'}`}>₹{dayEndSummary.estProfit}</span>
           </div>
-          <div className="pl-5">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Today Bills</span>
-            <span className="text-lg font-extrabold numeral">{dayEndSummary.billCount}</span>
+          <div className="pl-3 sm:pl-5">
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 block">Today bills</span>
+            <span className="text-base sm:text-lg font-bold numeral">{dayEndSummary.billCount}</span>
           </div>
         </div>
         <button
           type="button"
           onClick={onShareDayEndWhatsApp}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors"
+          className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 md:py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors"
         >
           <Share2 className="w-3.5 h-3.5" />
           Share Day-End Report

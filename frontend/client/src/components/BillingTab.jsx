@@ -53,9 +53,25 @@ export default function BillingTab({
   const [taxInclusive, setTaxInclusive] = useState(false);
   const [upiRefInput, setUpiRefInput] = useState('');
   const [confirmClearCart, setConfirmClearCart] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [skipWalkinPhone, setSkipWalkinPhone] = useState(() => {
     try { return window.localStorage.getItem('chhotu_skip_walkin_phone') === '1'; } catch { return false; }
   });
+
+  useEffect(() => {
+    if (cart.length === 0 && heldBills.length === 0) {
+      setMobileCartOpen(false);
+    }
+  }, [cart.length, heldBills.length]);
+
+  useEffect(() => {
+    if (!mobileCartOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMobileCartOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileCartOpen]);
 
   useEffect(() => {
     const matched = customers.find(c => c.name === orderCustomer);
@@ -193,8 +209,8 @@ export default function BillingTab({
     ? Number((tenderedNum - grandTotal).toFixed(2))
     : 0;
 
-  const renderCartPanel = () => (
-    <div className="ui-surface rounded-xl flex flex-col lg:h-full overflow-hidden">
+  const renderCartPanel = ({ onClose = null } = {}) => (
+    <div className={`ui-surface flex flex-col overflow-hidden ${onClose ? 'rounded-t-2xl h-full border-0' : 'rounded-xl lg:h-full'}`}>
       {/* Receipt Header */}
       <div className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
         <span className="text-xs font-bold flex items-center gap-2">
@@ -239,6 +255,16 @@ export default function BillingTab({
                 {uiLabels.clearAll || 'Clear'}
               </button>
             )
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 -mr-1 rounded-lg text-zinc-500 hover:bg-elevated"
+              aria-label="Close bill panel"
+            >
+              <X className="w-4 h-4" />
+            </button>
           )}
         </div>
       </div>
@@ -652,6 +678,7 @@ export default function BillingTab({
                   setTenderedInput('');
                   setUpiRefInput('');
                   setCustomerPhoneInput('');
+                  setMobileCartOpen(false);
                 }}
                 disabled={placingOrder}
                 className={`w-full h-10 rounded-lg text-xs font-semibold text-white hover:opacity-95 active:scale-[0.99] disabled:opacity-50 transition-all numeral ${
@@ -757,7 +784,7 @@ export default function BillingTab({
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3 h-7 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
+                className={`px-3 h-8 sm:h-7 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
                   active
                     ? (cat === 'Low Stock' ? 'bg-red-600 text-white border-red-600' : 'bg-brand-700 text-white border-brand-700')
                     : 'bg-surface border-hairline text-zinc-600 dark:text-zinc-300 hover:bg-elevated'
@@ -769,10 +796,8 @@ export default function BillingTab({
           })}
         </div>
 
-        <div className="lg:hidden">{renderCartPanel()}</div>
-
         {/* High-Density Product List/Grid */}
-        <div className="flex-1 overflow-y-auto pr-0.5">
+        <div className="flex-1 overflow-y-auto pr-0.5 pb-20 lg:pb-0">
           {filteredProducts.length === 0 ? (
             <div className="ui-surface p-8 rounded-xl text-center text-xs text-zinc-500">
               No matching SKUs. Use Custom Item above or clear filter.
@@ -786,13 +811,13 @@ export default function BillingTab({
                 return (
                   <div
                     key={p.id}
-                    className="px-3.5 py-2.5 flex justify-between items-center gap-3 hover:bg-elevated/40 transition-colors"
+                    className="px-3.5 py-3 sm:py-2.5 flex justify-between items-center gap-3 hover:bg-elevated/40 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <SkuBadge name={p.name} imageUrl={p.image_url} category={p.category} />
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold truncate">{p.name}</p>
-                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 numeral truncate">
+                        <p className="text-sm sm:text-xs font-semibold truncate">{p.name}</p>
+                        <p className="text-xs sm:text-[11px] text-zinc-500 dark:text-zinc-400 numeral truncate">
                           ₹{p.price}/{p.unit} • <span className={lowStock ? 'text-red-500 font-semibold' : ''}>{p.stock} left</span>
                           {Number(p.gst_rate) > 0 ? ` • ${p.gst_rate}% GST` : ''}
                         </p>
@@ -807,7 +832,7 @@ export default function BillingTab({
                       <button
                         onClick={() => addToCart(p)}
                         disabled={outOfStock}
-                        className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-40 ${
+                        className={`h-9 sm:h-8 px-3.5 sm:px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-40 ${
                           inCart
                             ? 'bg-brand-700 text-white hover:bg-brand-800'
                             : 'border border-hairline bg-surface hover:bg-brand-700 hover:text-white hover:border-brand-700'
@@ -828,6 +853,51 @@ export default function BillingTab({
       <div className="hidden lg:block lg:col-span-5 lg:h-full min-h-0">
         {renderCartPanel()}
       </div>
+
+      {/* Mobile Sticky Bottom Cart Bar */}
+      {(cart.length > 0 || heldBills.length > 0) && (
+        <div className="lg:hidden fixed bottom-[68px] left-3 right-3 z-30">
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="w-full h-12 px-4 rounded-xl bg-brand-700 text-white shadow-xl flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="px-2 py-0.5 rounded-md bg-white/20 text-xs font-bold numeral">
+                {cart.length > 0 ? `${cartCount} ${cartCount === 1 ? 'item' : 'items'}` : `${heldBills.length} held`}
+              </span>
+              <span className="text-sm font-bold numeral truncate">
+                {cart.length > 0 ? `₹${grandTotal}` : 'Held Bills'}
+              </span>
+            </div>
+            <span className="text-xs font-semibold tracking-wide shrink-0">
+              {cart.length > 0 ? 'Review Bill →' : 'Open Bills →'}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Slide-Up Bill Sheet */}
+      {mobileCartOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setMobileCartOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-h-[88vh] h-[88vh] bg-surface rounded-t-2xl shadow-2xl flex flex-col overflow-hidden modal-enter"
+          >
+            <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+              <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+            </div>
+            <div className="flex-1 min-h-0 flex flex-col">
+              {renderCartPanel({ onClose: () => setMobileCartOpen(false) })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <BarcodeScannerModal
         open={scannerOpen}
@@ -868,6 +938,7 @@ export default function BillingTab({
               setTenderedInput('');
               setUpiRefInput('');
               setCustomerPhoneInput('');
+              setMobileCartOpen(false);
             }}
             className="w-full max-w-sm ui-surface rounded-xl p-5 space-y-4 shadow-2xl modal-enter"
           >

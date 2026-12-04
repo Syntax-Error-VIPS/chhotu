@@ -72,12 +72,12 @@ export default function UdhaarTab({
     <div className="space-y-5">
       <div className="lg:grid lg:grid-cols-12 lg:gap-5 space-y-5 lg:space-y-0">
         <div className="lg:col-span-5 space-y-4">
-          <div className="ui-surface p-4 sm:p-5 flex items-center justify-between">
+          <div className="ui-surface p-4 sm:p-5 flex items-center justify-between gap-3">
             <div>
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{uiLabels.totalUdhaar}</span>
-              <p className="text-2xl font-extrabold text-red-600 numeral mt-0.5">₹{totalOutstanding}</p>
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{uiLabels.totalUdhaar}</span>
+              <p className="text-2xl font-bold text-red-600 numeral mt-0.5">₹{totalOutstanding}</p>
             </div>
-            <div className="text-right text-xs text-slate-500 leading-relaxed">
+            <div className="text-right text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
               <p className="font-semibold text-brand-700 dark:text-teal-400">Voice examples</p>
               <p>&ldquo;Ramesh ke 200 udhaar&rdquo;</p>
               <p>&ldquo;Ramesh ne 150 diye&rdquo;</p>
@@ -98,26 +98,26 @@ export default function UdhaarTab({
             }}
             className="ui-surface p-4 sm:p-5 space-y-3"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Record Khata Entry</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Record khata entry</h2>
               <div className="flex p-0.5 rounded-lg border border-hairline bg-canvas">
                 <button
                   type="button"
                   onClick={() => setUdhaarForm({ ...udhaarForm, type: 'credit' })}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${udhaarForm.type === 'credit' ? 'bg-red-600 text-white' : 'text-slate-500'}`}
+                  className={`px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors ${udhaarForm.type === 'credit' ? 'bg-red-600 text-white' : 'text-slate-500'}`}
                 >
                   + Udhaar
                 </button>
                 <button
                   type="button"
                   onClick={() => setUdhaarForm({ ...udhaarForm, type: 'payment' })}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${udhaarForm.type === 'payment' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`}
+                  className={`px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors ${udhaarForm.type === 'payment' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`}
                 >
                   Payment
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <input
                   type="text"
@@ -129,7 +129,7 @@ export default function UdhaarTab({
                     const hit = customers.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
                     setUdhaarForm({ ...udhaarForm, customerId: hit ? hit.id : null, customerName: val });
                   }}
-                  className="ui-input"
+                  className="ui-input w-full"
                   required
                 />
                 <datalist id="udhaar-customer-list">
@@ -146,11 +146,11 @@ export default function UdhaarTab({
                 placeholder="Amount (₹)"
                 value={udhaarForm.amount}
                 onChange={(e) => setUdhaarForm({ ...udhaarForm, amount: e.target.value })}
-                className="ui-input numeral"
+                className="ui-input w-full numeral"
                 required
               />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 placeholder="Note (e.g. Atta + Oil)"
@@ -160,9 +160,9 @@ export default function UdhaarTab({
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 transition-colors"
+                className="h-11 sm:h-[38px] px-5 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 transition-colors shrink-0"
               >
-                {udhaarForm.type === 'credit' ? 'Add' : 'Receive'}
+                {udhaarForm.type === 'credit' ? 'Add Udhaar' : 'Receive Payment'}
               </button>
             </div>
           </form>
