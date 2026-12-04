@@ -14,11 +14,11 @@ export function BrandMark({ size = 'md', logoUrl = '' }) {
     );
   }
   return (
-    <div className={`${cls} bg-brand-700 text-white flex items-center justify-center shrink-0`}>
-      <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M5 8h14l-1.2 10.5a1.8 1.8 0 0 1-1.8 1.5H8a1.8 1.8 0 0 1-1.8-1.5L5 8Z" />
-        <path d="M8.5 8V6.2a3.5 3.5 0 0 1 7 0V8" />
-        <path d="M9.5 13h5" />
+    <div className={`${cls} bg-brand-700 text-white flex items-center justify-center shrink-0 shadow-xs`}>
+      <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M7 4.5h10a2 2 0 0 1 2 2v13l-2.3-1.4-2.35 1.4L12 18.1l-2.35 1.4L7.3 18.1 5 19.5v-13a2 2 0 0 1 2-2Z" />
+        <path d="M9 9.5h6" />
+        <path d="M9 13h4" />
       </svg>
     </div>
   );
@@ -158,14 +158,16 @@ export function SalesAnalyticsChart({ bills, isDarkMode }) {
   const axisText = isDarkMode ? '#71717A' : '#71717A';
 
   return (
-    <div className="ui-surface p-5 rounded-xl space-y-4">
+    <div className="ui-surface p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold">{rangeDays}-Day Revenue</h3>
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{rangeDays}-day revenue</h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 numeral">
             {activeBar
-              ? `${activeBar.label}: Cash/UPI ₹${Math.round(activeBar.cash)} • Credit ₹${Math.round(activeBar.udhaar)} (${activeBar.count} bills)`
-              : `₹${Math.round(grandPeriod)} total • ${cashPct}% Cash/UPI • ${100 - cashPct}% Credit`}
+              ? `${activeBar.label}: Cash/UPI ₹${Math.round(activeBar.cash)} · Credit ₹${Math.round(activeBar.udhaar)} (${activeBar.count} ${activeBar.count === 1 ? 'bill' : 'bills'})`
+              : grandPeriod > 0
+                ? `₹${Math.round(grandPeriod)} total · ${cashPct}% Cash/UPI · ${100 - cashPct}% Credit`
+                : `No bills recorded in the last ${rangeDays} days`}
           </p>
         </div>
 
@@ -234,10 +236,10 @@ export function SalesAnalyticsChart({ bills, isDarkMode }) {
                 />
                 <rect
                   x={xBar}
-                  y={padT + plotH - 2}
+                  y={padT + plotH - 1}
                   width={barW}
-                  height={totalH > 0 ? 0 : 2}
-                  rx="1"
+                  height={totalH > 0 ? 0 : 1}
+                  rx="0.5"
                   fill={gridStroke}
                 />
                 {cashH > 0 && (

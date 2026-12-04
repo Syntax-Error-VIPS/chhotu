@@ -3,7 +3,7 @@ import {
   Mic, MicOff, Home, ShoppingCart, Package, BookOpen,
   RefreshCw, X, AlertTriangle, Plus, Minus, RotateCcw,
   TrendingUp, CheckCircle2, Loader2, Moon, Sun, Search,
-  LogOut, FileText, Settings, Volume2, VolumeX, CloudOff, Wallet, Users
+  LogOut, FileText, Settings, Volume2, VolumeX, CloudOff, Wallet, Users, ChevronUp
 } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import {
@@ -35,13 +35,25 @@ import CommandPaletteModal from './components/CommandPaletteModal';
 import OperationsModal from './components/OperationsModal';
 import { BrandMark, SalesAnalyticsChart, SkeletonCardGrid } from './components/PosVisuals';
 
-const VOICE_EXAMPLES = [
+const VOICE_HINTS_EN = [
   "2 kg sugar",
-  "20 ki chini aur 40 ka namak",
-  "Ramesh ke 200 udhaar",
-  "Ramesh ne 150 diye",
-  "stock dikhao"
+  "Ramesh 200 udhaar",
+  "show stock"
 ];
+
+const VOICE_HINTS_LOCAL = [
+  "2 kg sugar",
+  "20 ki chini",
+  "Ramesh ke 200 udhaar"
+];
+
+function formatUnitCount(count, unit = 'unit') {
+  const n = Number(count || 0);
+  const clean = String(unit || 'unit').trim();
+  if (n === 1) return `${n} ${clean}`;
+  if (['kg', 'g', 'l', 'ltr', 'ml'].includes(clean.toLowerCase())) return `${n} ${clean}`;
+  return clean.endsWith('s') ? `${n} ${clean}` : `${n} ${clean}s`;
+}
 
 const LANG_BCP47 = {
   en: 'en-IN',
@@ -241,6 +253,8 @@ export default function App() {
   const mediaRecorderRef = useRef(null);
   const searchInputRef = useRef(null);
   const hydratedShopRef = useRef(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef(null);
 
   const authOpts = {
     token: authToken,
@@ -430,14 +444,37 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyEsc = (e) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyEsc);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyEsc);
+    };
+  }, [accountMenuOpen]);
+
   const fetchAllData = async ({ silent = false } = {}) => {
     if (!silent) setLoadingData(true);
-    setSyncStatus('syncing');
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncStatus('offline');
       if (!silent) setLoadingData(false);
       return;
     }
+    if (!authToken) {
+      setSyncStatus('offline');
+      if (!silent) setLoadingData(false);
+      return;
+    }
+    setSyncStatus('syncing');
     try {
       const fetchJson = async (url) => {
         const res = await apiFetchWithAuth(url, {}, authOpts);
@@ -464,7 +501,7 @@ export default function App() {
 
       if (pRes.ok && bRes.ok) {
         setSyncStatus('synced');
-      } else if (pRes.status === 0 || bRes.status === 0) {
+      } else if (pRes.status === 0 || bRes.status === 0 || pRes.status === 401 || bRes.status === 401) {
         setSyncStatus('offline');
       } else {
         setSyncStatus('error');
@@ -549,13 +586,13 @@ export default function App() {
 
   const dynamicSuggestions = useMemo(() => {
     const list = [];
-    lowStockItems.slice(0, 2).forEach(p => {
+    lowStockItems.slice(0, 3).forEach(p => {
       list.push({
         id: `low-${p.id}`,
         type: 'restock',
         product: p,
-        title: `${p.name} Low Stock`,
-        desc: `Only ${p.stock} ${p.unit} remaining. Restock recommended.`
+        title: p.name,
+        desc: `${formatUnitCount(p.stock, p.unit)} remaining · Reorder`
       });
     });
 
@@ -565,8 +602,8 @@ export default function App() {
       list.push({
         id: `exp-${ex.id}`,
         type: 'expiry',
-        title: `${ex.name} Expiring in ${daysUntil(ex.expiry)}d`,
-        desc: `Clear ${ex.stock} ${ex.unit} (${ex.expiry}) with a bundle offer.`
+        title: `${ex.name} expires in ${daysUntil(ex.expiry)}d`,
+        desc: `${formatUnitCount(ex.stock, ex.unit)} in batch (${ex.expiry})`
       });
     }
 
@@ -580,8 +617,8 @@ export default function App() {
         list.push({
           id: 'top-seller',
           type: 'trend',
-          title: `Top Seller: ${topEntry[0]}`,
-          desc: `${topEntry[1]} units billed so far.`
+          title: `Top seller: ${topEntry[0]}`,
+          desc: `${formatUnitCount(topEntry[1], 'unit')} billed`
         });
       }
     }
@@ -590,8 +627,8 @@ export default function App() {
       list.push({
         id: 'healthy',
         type: 'trend',
-        title: 'Store Operations Ready',
-        desc: products.length > 0 ? `All ${products.length} SKUs are well stocked.` : 'Load your catalog or add items to begin billing.'
+        title: 'Stock levels healthy',
+        desc: products.length > 0 ? `All ${products.length} items stocked above threshold.` : 'Load your catalog or add items to begin billing.'
       });
     }
     return list;
@@ -1834,16 +1871,16 @@ export default function App() {
       </div>
 
       {/* Desktop Persistent Sidebar */}
-      <aside className="hidden md:flex md:w-60 lg:w-64 md:flex-col md:sticky md:top-0 md:h-screen bg-surface border-r border-hairline shrink-0">
-        <div className="px-4 py-3.5 border-b border-hairline flex items-center gap-3">
+      <aside className="hidden md:flex md:w-60 lg:w-64 md:flex-col md:sticky md:top-0 md:h-screen bg-elevated/60 dark:bg-surface border-r border-hairline shrink-0">
+        <div className="px-4 py-4 flex items-center gap-3">
           <BrandMark logoUrl={currentUser?.logoUrl || ''} />
           <div className="min-w-0">
-            <h1 className="text-sm font-bold truncate">{currentUser?.shopName || 'Chhotu POS'}</h1>
-            <p className="text-[11px] text-slate-500 truncate">{currentUser?.name} • {(currentUser?.role || 'owner').toUpperCase()}</p>
+            <h1 className="text-sm font-semibold truncate text-zinc-900 dark:text-zinc-100">{currentUser?.shopName || 'Chhotu POS'}</h1>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">Counter &amp; Khata</p>
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 py-1 space-y-0.5 overflow-y-auto">
           {sidebarNav.map(tab => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1857,17 +1894,19 @@ export default function App() {
                 }}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors ${
                   active
-                    ? 'bg-brand-700/10 text-brand-700 dark:text-teal-300 font-semibold'
-                    : 'text-slate-600 dark:text-slate-300 font-medium hover:bg-canvas'
+                    ? 'bg-surface shadow-xs border border-hairline text-zinc-900 dark:text-zinc-100 font-semibold'
+                    : 'text-zinc-600 dark:text-zinc-400 font-medium hover:bg-surface/60 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4" />
+                  <Icon className={`w-4 h-4 ${active ? 'text-brand-700 dark:text-teal-400' : ''}`} />
                   <span>{tab.label}</span>
                 </span>
                 {tab.badge > 0 && (
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold numeral ${
-                    active ? 'bg-brand-700 text-white' : 'bg-canvas border border-hairline text-slate-600 dark:text-slate-300'
+                  <span className={`text-[11px] font-semibold numeral ${
+                    active
+                      ? 'px-1.5 py-0.5 rounded-md bg-brand-700 text-white'
+                      : 'text-zinc-400 dark:text-zinc-500'
                   }`}>
                     {tab.badge}
                   </span>
@@ -1875,75 +1914,123 @@ export default function App() {
               </button>
             );
           })}
-
-          <div className="pt-3 mt-3 border-t border-hairline space-y-1">
-            <button
-              type="button"
-              onClick={() => setOpsModalMode('shift')}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-canvas"
-            >
-              <span className="flex items-center gap-2.5">
-                <Wallet className="w-4 h-4 text-brand-700 dark:text-teal-400" />
-                {uiLabels.cashDrawer || 'Cash Drawer'}
-              </span>
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${shiftInfo?.active ? 'bg-emerald-500/15 text-emerald-600' : 'bg-slate-500/15 text-slate-500'}`}>
-                {shiftInfo?.active ? 'OPEN' : 'CLOSED'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpsModalMode('staff')}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-canvas"
-            >
-              <Users className="w-4 h-4 text-brand-700 dark:text-teal-400" />
-              {uiLabels.staffPin || 'Switch Staff PIN'}
-            </button>
-          </div>
         </nav>
 
-        <div className="p-3.5 border-t border-hairline space-y-2.5">
-          <div className="flex items-center justify-between gap-1.5">
-            <select
-              value={currentLang}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-              className="ui-input !py-1.5 !px-2.5 flex-1 font-semibold"
-            >
-              <option value="hi">Hindi (HI)</option>
-              <option value="en">English (EN)</option>
-              <option value="mr">Marathi (MR)</option>
-              <option value="gu">Gujarati (GU)</option>
-              <option value="ta">Tamil (TA)</option>
-              <option value="Bhojpuri">Bhojpuri (BH)</option>
-              <option value="Maithili">Maithili (MA)</option>
-            </select>
-            <button type="button" onClick={() => setIsMuted(!isMuted)} className="p-2 rounded-lg border border-hairline bg-canvas text-slate-400 hover:text-brand-700" aria-label="Toggle mute">
-              {isMuted ? <VolumeX className="w-4 h-4 text-red-500" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <button type="button" onClick={() => setIsDarkMode(!isDarkMode)} className="p-2 rounded-lg border border-hairline bg-canvas text-slate-400 hover:text-brand-700" aria-label="Toggle theme">
-              {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
+        <div ref={accountMenuRef} className="p-3 border-t border-hairline relative">
+          {accountMenuOpen && (
+            <div className="absolute bottom-full left-3 right-3 mb-2 rounded-xl border border-hairline bg-surface shadow-xl p-1.5 z-40 space-y-1">
+              <button
+                type="button"
+                onClick={() => { setAccountMenuOpen(false); setOpsModalMode('shift'); }}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-elevated transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Wallet className="w-3.5 h-3.5 text-brand-700 dark:text-teal-400" />
+                  <span>{uiLabels.cashDrawer || 'Cash Drawer'}</span>
+                </span>
+                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold ${shiftInfo?.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-400'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${shiftInfo?.active ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+                  {shiftInfo?.active ? 'Open' : 'Closed'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setAccountMenuOpen(false); setOpsModalMode('staff'); }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-elevated transition-colors"
+              >
+                <Users className="w-3.5 h-3.5 text-brand-700 dark:text-teal-400" />
+                <span>{uiLabels.staffPin || 'Staff & PIN'}</span>
+              </button>
+
+              <div className="my-1 border-t border-hairline" />
+
+              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-500 dark:text-zinc-400">Language</span>
+                <select
+                  value={currentLang}
+                  onChange={(e) => handleLanguageChange(e.target.value)}
+                  className="ui-input !py-1 !px-2 !text-xs font-medium"
+                >
+                  <option value="hi">Hindi (HI)</option>
+                  <option value="en">English (EN)</option>
+                  <option value="mr">Marathi (MR)</option>
+                  <option value="gu">Gujarati (GU)</option>
+                  <option value="ta">Tamil (TA)</option>
+                  <option value="Bhojpuri">Bhojpuri (BH)</option>
+                  <option value="Maithili">Maithili (MA)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsMuted(!isMuted)}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-elevated transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  {isMuted ? <VolumeX className="w-3.5 h-3.5 text-zinc-400" /> : <Volume2 className="w-3.5 h-3.5 text-zinc-500" />}
+                  <span>Voice prompts</span>
+                </span>
+                <span className="text-[11px] text-zinc-500">{isMuted ? 'Muted' : 'On'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsDarkMode(!isDarkMode)}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-elevated transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  {isDarkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-zinc-500" />}
+                  <span>Appearance</span>
+                </span>
+                <span className="text-[11px] text-zinc-500">{isDarkMode ? 'Dark' : 'Light'}</span>
+              </button>
+
+              <div className="my-1 border-t border-hairline" />
+
+              <button
+                type="button"
+                onClick={() => { setAccountMenuOpen(false); handleSignOut(); }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{uiLabels.signOut || 'Sign Out'}</span>
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
-            onClick={handleSignOut}
-            className="w-full flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 transition-colors"
+            onClick={() => setAccountMenuOpen(prev => !prev)}
+            aria-expanded={accountMenuOpen}
+            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl hover:bg-surface transition-colors text-left"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            {uiLabels.signOut || 'Sign Out'}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-brand-700/12 text-brand-700 dark:text-teal-300 font-semibold text-xs flex items-center justify-center shrink-0">
+                {(currentUser?.name || 'OP').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold truncate text-zinc-900 dark:text-zinc-100">{currentUser?.name || 'Owner'}</p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate capitalize">
+                  {currentUser?.role || 'owner'} · Drawer {shiftInfo?.active ? 'open' : 'closed'}
+                </p>
+              </div>
+            </div>
+            <ChevronUp className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform ${accountMenuOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </aside>
 
       {/* Main Content Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-4">
-        <header className="sticky top-0 z-30 bg-surface/90 border-b border-hairline px-4 md:px-6 py-2.5 flex items-center justify-between gap-3 backdrop-blur-md">
+      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-6">
+        <header className="sticky top-0 z-30 bg-surface/95 border-b border-hairline px-5 md:px-8 h-14 flex items-center justify-between gap-3 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <div className="md:hidden"><BrandMark size="sm" logoUrl={currentUser?.logoUrl || ''} /></div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold truncate">
+              <h2 className="text-base font-semibold truncate text-zinc-900 dark:text-zinc-100">
                 {sidebarNav.find(t => t.id === activeTab)?.label || 'Counter'}
               </h2>
-              <p className="text-xs text-slate-500 truncate md:hidden">{currentUser?.shopName}</p>
+              <p className="text-xs text-zinc-500 truncate md:hidden">{currentUser?.shopName}</p>
             </div>
           </div>
 
@@ -1951,11 +2038,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-hairline bg-canvas text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-hairline bg-elevated/60 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 text-zinc-400" />
               <span>{uiLabels.quickJump || 'Quick Jump'}</span>
-              <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-hairline">Ctrl+K</kbd>
+              <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-hairline text-zinc-400">Ctrl+K</kbd>
             </button>
 
             {failedSyncCount > 0 ? (
@@ -1967,7 +2054,7 @@ export default function App() {
                   clearFailedSyncQueue(shopId);
                   setFailedSyncCount(0);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold numeral"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/12 text-red-600 dark:text-red-400 text-xs font-medium numeral"
                 title="View rejected offline mutations & dismiss"
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -1982,30 +2069,47 @@ export default function App() {
                   setFailedSyncCount((failed || []).length);
                   if (flushed > 0) notifySuccess(`Synced ${flushed} item(s).`);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-semibold numeral"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 text-xs font-medium numeral"
               >
                 <CloudOff className="w-3.5 h-3.5" />
-                Sync ({pendingSyncCount})
+                Pending ({pendingSyncCount})
               </button>
-            ) : !isOnline || syncStatus === 'offline' ? (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-600 bg-amber-500/10">
+            ) : !isOnline ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-600 bg-amber-500/10">
                 <CloudOff className="w-3.5 h-3.5" />
-                Offline
+                <span className="hidden sm:inline">Offline</span>
               </span>
+            ) : !authToken || syncStatus === 'offline' ? (
+              <button
+                type="button"
+                onClick={() => fetchAllData()}
+                title="Running on local browser storage"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/50 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+                <span className="hidden sm:inline">Local Mode</span>
+                <RefreshCw className={`w-3 h-3 text-zinc-400 ${loadingData ? 'animate-spin' : ''}`} />
+              </button>
             ) : syncStatus === 'error' ? (
               <button
                 type="button"
                 onClick={() => fetchAllData()}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-600 bg-red-500/10 hover:bg-red-500/15"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-500/10 hover:bg-red-500/15"
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
-                Sync Error
+                <span className="hidden sm:inline">Retry Sync</span>
               </button>
             ) : (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-600 bg-emerald-500/10">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                {uiLabels.syncedLabel || 'Synced'}
-              </span>
+              <button
+                type="button"
+                onClick={() => fetchAllData()}
+                title="Refresh store data"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/50 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="hidden sm:inline">{uiLabels.syncedLabel || 'Synced'}</span>
+                <RefreshCw className={`w-3 h-3 text-zinc-400 ${loadingData ? 'animate-spin' : ''}`} />
+              </button>
             )}
 
             {lastAction && (
@@ -2022,7 +2126,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('orders')}
-              className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hairline bg-canvas text-xs font-semibold"
+              className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/60 text-xs font-semibold"
               aria-label="Orders"
             >
               <FileText className="w-3.5 h-3.5 text-brand-700 dark:text-teal-400" />
@@ -2037,7 +2141,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
-              className="md:hidden p-2 rounded-lg border border-hairline bg-canvas text-slate-600 dark:text-slate-300"
+              className="md:hidden p-2 rounded-lg border border-hairline bg-elevated/60 text-zinc-600 dark:text-zinc-300"
               aria-label="Settings"
             >
               <Settings className="w-4 h-4" />
@@ -2051,19 +2155,10 @@ export default function App() {
             >
               <LogOut className="w-4 h-4" />
             </button>
-
-            <button
-              type="button"
-              onClick={fetchAllData}
-              className="p-2 rounded-lg border border-hairline bg-canvas text-slate-500 hover:text-brand-700 dark:hover:text-teal-400"
-              aria-label="Refresh store data"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
-            </button>
           </div>
         </header>
 
-        <main className={`flex-1 w-full mx-auto space-y-5 ${activeTab === 'billing' ? 'p-3 md:p-4 max-w-7xl' : 'p-4 md:p-6 max-w-6xl'}`}>
+        <main className={`flex-1 w-full mx-auto space-y-6 ${activeTab === 'billing' ? 'p-4 md:p-5 max-w-[1440px]' : 'p-5 md:px-8 md:py-6 max-w-[1440px]'}`}>
           {loadingData && products.length === 0 ? (
             <SkeletonCardGrid
               isDarkMode={isDarkMode}
@@ -2118,284 +2213,474 @@ export default function App() {
                   )}
 
                   {/* Unified Hairline KPI Strip */}
-                  <div className="ui-surface grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-hairline overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('orders')}
-                      className="p-4 sm:p-5 text-left hover:bg-canvas/70 transition-colors"
-                    >
-                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{uiLabels.todaySales}</span>
-                      <p className="text-2xl font-extrabold mt-1 numeral">₹{dayEndSummary.salesTotal}</p>
-                      <p className="text-xs text-emerald-600 font-semibold mt-1 numeral">Est. Profit ₹{dayEndSummary.estProfit} • {dayEndSummary.billCount} bills</p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('udhaar')}
-                      className="p-4 sm:p-5 text-left hover:bg-canvas/70 transition-colors"
-                    >
-                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{uiLabels.totalUdhaar}</span>
-                      <p className="text-2xl font-extrabold mt-1 text-red-600 numeral">₹{dayEndSummary.totalOutstanding}</p>
-                      <p className="text-xs text-slate-500 font-medium mt-1 numeral">{customers.filter(c => c.balance > 0).length} active accounts</p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStockInitialFilter('Low Stock');
-                        setActiveTab('stock');
-                      }}
-                      className="p-4 sm:p-5 text-left hover:bg-canvas/70 transition-colors"
-                    >
-                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{uiLabels.lowStock}</span>
-                      <p className={`text-2xl font-extrabold mt-1 numeral ${lowStockCount > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                        {lowStockCount} SKUs
-                      </p>
-                      <p className="text-xs text-slate-500 font-medium mt-1">Review &amp; reorder</p>
-                    </button>
-                  </div>
+                  {(() => {
+                    const activeUdhaarCount = customers.filter(c => Number(c.balance || 0) > 0).length;
+                    const pendingHomeOrders = orders.filter(o => (o.status || 'Pending') === 'Pending');
+                    const overdueHomeCustomers = customers
+                      .filter(c => Number(c.balance || 0) > 0)
+                      .sort((a, b) => Number(b.balance || 0) - Number(a.balance || 0))
+                      .slice(0, 3);
+                    const recentHomeBills = bills.slice(0, 4);
+                    const voiceHints = currentLang === 'en' ? VOICE_HINTS_EN : VOICE_HINTS_LOCAL;
 
-                  <div className="lg:grid lg:grid-cols-12 lg:gap-5 space-y-5 lg:space-y-0">
-                    <div className="lg:col-span-7 space-y-5">
-                      <div className="ui-surface py-7 px-5 sm:px-6 flex flex-col items-center space-y-4">
-                        <button
-                          type="button"
-                          onClick={startListening}
-                          className={`w-22 h-22 p-6 rounded-full flex items-center justify-center transition-all duration-200 relative ${
-                            isListening
-                              ? 'bg-red-600 text-white scale-105 shadow-xl shadow-red-600/25'
-                              : 'bg-brand-700 text-white shadow-lg shadow-brand-700/20 hover:bg-brand-800 hover:scale-105'
-                          }`}
-                          aria-label="Toggle voice listening"
-                        >
-                          {isListening ? (
-                            <>
-                              <MicOff className="w-8 h-8" />
-                              <span className="absolute inset-0 rounded-full border-4 border-red-400 animate-ping opacity-30" />
-                            </>
-                          ) : <Mic className="w-8 h-8" />}
-                        </button>
-
-                        {isListening && (
-                          <div className="flex items-center gap-3 px-4 py-1.5 rounded-full bg-red-500/10 border border-red-500/30">
-                            <div className="flex items-center gap-1 h-4">
-                              {[0, 0.15, 0.3, 0.15, 0].map((delay, idx) => (
-                                <span key={idx} className="w-1 h-4 bg-red-500 rounded-full voice-bar" style={{ animationDelay: `${delay}s` }} />
-                              ))}
-                            </div>
-                            <span className="text-xs font-semibold text-red-600">Listening… Tap mic to stop</span>
-                          </div>
-                        )}
-
-                        <div className="text-center space-y-1">
-                          <h3 className="font-bold text-lg">{uiLabels.speakTitle}</h3>
-                          <p className="text-xs text-slate-500">Examples: &ldquo;{uiLabels.speakDesc}&rdquo;</p>
-                        </div>
-
-                        <div className="flex flex-wrap justify-center gap-1.5">
-                          {VOICE_EXAMPLES.map(chip => (
-                            <button
-                              key={chip}
-                              type="button"
-                              onClick={() => {
-                                setTranscript(chip);
-                                processVoiceInput(chip);
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-hairline bg-canvas text-slate-700 dark:text-slate-300 hover:border-brand-700 hover:text-brand-700 dark:hover:text-teal-300 transition-colors"
-                            >
-                              {chip}
-                            </button>
-                          ))}
-                        </div>
-
-                        {(transcript || interimTranscript) && (
-                          <div aria-live="polite" className="w-full px-4 py-2.5 rounded-lg text-sm border border-hairline bg-canvas text-center font-medium">
-                            {interimTranscript || transcript}
-                          </div>
-                        )}
-
-                        {aiProcessing && (
-                          <div className="flex items-center gap-2 text-xs font-semibold text-brand-700 dark:text-teal-400">
-                            <Loader2 className="w-4 h-4 animate-spin" /> Processing command...
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setManualInputOpen(!manualInputOpen)}
-                          className="text-xs font-semibold text-slate-500 hover:text-brand-700 underline underline-offset-4"
-                        >
-                          {manualInputOpen ? 'Hide Manual Entry' : uiLabels.manualBtn}
-                        </button>
-
-                        {manualInputOpen && (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              if (!manualText.trim()) return;
-                              setTranscript(manualText);
-                              processVoiceInput(manualText);
-                              setManualText('');
-                            }}
-                            className="w-full flex gap-2"
+                    return (
+                      <>
+                        <div className="ui-surface grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-hairline overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('orders')}
+                            className="p-4 sm:p-5 text-left hover:bg-elevated/50 transition-colors"
                           >
-                            <input
-                              type="text"
-                              value={manualText}
-                              onChange={(e) => setManualText(e.target.value)}
-                              placeholder="e.g. 2 kg sugar, Ramesh ke 200 udhaar, stock dikhao"
-                              className="ui-input flex-1 !py-2.5 !text-sm"
-                            />
-                            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800">
-                              Parse
-                            </button>
-                          </form>
-                        )}
-                      </div>
-
-                      <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
-                    </div>
-
-                    <div className="lg:col-span-5 space-y-5">
-                      {confirmationPending && (
-                        <div aria-live="polite" className="ui-surface p-5 border-2 border-brand-700 shadow-lg space-y-4 modal-enter">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                              {confirmationPending.intent === 'udhaar_add'
-                                ? 'Confirm Udhaar Debit'
-                                : confirmationPending.intent === 'udhaar_repayment'
-                                  ? 'Confirm Udhaar Payment'
-                                  : confirmationPending.intent === 'stock_addition'
-                                    ? 'Confirm Stock Addition'
-                                    : uiLabels.confirmTitle}
+                            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                              {currentLang === 'en' ? "Today's sales" : uiLabels.todaySales}
                             </span>
-                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded uppercase ${
-                              confirmationPending.intent === 'udhaar_add'
-                                ? 'bg-red-500/12 text-red-600'
-                                : confirmationPending.intent === 'udhaar_repayment'
-                                  ? 'bg-emerald-500/12 text-emerald-600'
-                                  : confirmationPending.intent === 'stock_addition'
-                                    ? 'bg-amber-500/12 text-amber-600'
-                                    : 'bg-brand-700/12 text-brand-700 dark:text-teal-300'
-                            }`}>
-                              {confirmationPending.intent === 'udhaar_add' ? 'Udhaar' : confirmationPending.intent === 'udhaar_repayment' ? 'Payment' : confirmationPending.intent === 'stock_addition' ? 'Restock' : 'Bill'}
-                            </span>
-                          </div>
-
-                          <div className="space-y-3">
-                            <div className="space-y-2 pb-2 border-b border-hairline">
-                              <div className="flex justify-between items-center gap-2">
-                                <span className="text-xs font-bold text-slate-500 uppercase">Customer</span>
-                                <input
-                                  type="text"
-                                  value={confirmationPending.customerName || ''}
-                                  onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
-                                  className="ui-input !w-44 text-right font-semibold"
-                                />
-                              </div>
-                              {(confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') && (
-                                <div className="flex justify-between items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-500 uppercase">Mobile No.</span>
-                                  <input
-                                    type="tel"
-                                    inputMode="tel"
-                                    placeholder="WhatsApp / Mobile"
-                                    value={confirmationPending.customerPhone || ''}
-                                    onChange={(e) => setConfirmationPending({ ...confirmationPending, customerPhone: e.target.value })}
-                                    className="ui-input !w-44 text-right font-semibold numeral"
-                                  />
-                                </div>
-                              )}
-                            </div>
-                            {confirmationPending.items?.map((it, i) => (
-                              <div key={i} className="flex items-center justify-between text-sm gap-2">
-                                <span className="font-medium truncate">
-                                  {it.name} <span className="text-xs text-slate-500 numeral">({it.qty} {it.unit || 'unit'})</span>
+                            <p className="text-2xl font-bold mt-1 numeral tracking-tight text-zinc-900 dark:text-zinc-100">
+                              ₹{dayEndSummary.salesTotal}
+                            </p>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 numeral">
+                              {dayEndSummary.estProfit > 0 ? (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                                  Est. profit ₹{dayEndSummary.estProfit}
                                 </span>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
-                                    <div className="flex items-center gap-1">
-                                      <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className="w-7 h-7 rounded-md border border-hairline bg-canvas flex items-center justify-center"><Minus className="w-3.5 h-3.5" /></button>
-                                      <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className="w-7 h-7 rounded-md border border-hairline bg-canvas flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
-                                    </div>
-                                  )}
-                                  <span className="font-bold numeral">₹{it.price}</span>
-                                </div>
-                              </div>
-                            ))}
+                              ) : (
+                                <span>Est. profit ₹0</span>
+                              )}
+                              {' · '}
+                              {dayEndSummary.billCount} {dayEndSummary.billCount === 1 ? 'bill' : 'bills'}
+                            </p>
+                          </button>
 
-                            {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
-                              <div className="mt-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-red-600 text-xs space-y-1">
-                                <p className="font-bold uppercase tracking-wider">Unavailable / Insufficient Stock</p>
-                                <p className="font-medium">{confirmationPending.unavailableItems.join(', ')}</p>
-                              </div>
-                            )}
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('udhaar')}
+                            className="p-4 sm:p-5 text-left hover:bg-elevated/50 transition-colors"
+                          >
+                            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                              {currentLang === 'en' ? 'Outstanding udhaar' : uiLabels.totalUdhaar}
+                            </span>
+                            <p className={`text-2xl font-bold mt-1 numeral tracking-tight ${dayEndSummary.totalOutstanding > 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-900 dark:text-zinc-100'}`}>
+                              ₹{dayEndSummary.totalOutstanding}
+                            </p>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 numeral">
+                              {activeUdhaarCount} {activeUdhaarCount === 1 ? 'active account' : 'active accounts'}
+                            </p>
+                          </button>
 
-                            {confirmationPending.intent === 'billing' && (
-                              <div className="grid grid-cols-3 gap-1.5 pt-1">
-                                {[
-                                  { id: 'cash', label: 'Cash' },
-                                  { id: 'upi', label: 'UPI QR' },
-                                  { id: 'udhaar', label: 'Udhaar' }
-                                ].map(pm => (
-                                  <button
-                                    key={pm.id}
-                                    type="button"
-                                    onClick={() => setConfirmationPending({ ...confirmationPending, paymentMode: pm.id })}
-                                    className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                                      (confirmationPending.paymentMode || 'cash') === pm.id
-                                        ? 'bg-brand-700 text-white border-brand-700'
-                                        : 'border-hairline bg-canvas text-slate-600 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {pm.label}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStockInitialFilter('Low Stock');
+                              setActiveTab('stock');
+                            }}
+                            className="p-4 sm:p-5 text-left hover:bg-elevated/50 transition-colors"
+                          >
+                            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                              {currentLang === 'en' ? 'Low stock' : uiLabels.lowStock}
+                            </span>
+                            <p className={`text-2xl font-bold mt-1 numeral tracking-tight ${lowStockCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                              {lowStockCount} {lowStockCount === 1 ? 'item' : 'items'}
+                            </p>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                              {lowStockCount > 0 ? 'Review reorder levels' : 'Catalog well stocked'}
+                            </p>
+                          </button>
+                        </div>
 
-                          <div className="pt-3 border-t border-hairline flex items-center justify-between">
-                            <span className="font-extrabold text-lg numeral">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
-                            <div className="flex gap-2">
+                        {/* Compact Inline Command & Voice Bar */}
+                        <div className="space-y-2.5">
+                          <div className="ui-surface p-2 flex flex-col sm:flex-row sm:items-center gap-2">
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!manualText.trim()) return;
+                                setTranscript(manualText);
+                                processVoiceInput(manualText);
+                                setManualText('');
+                              }}
+                              className="flex-1 flex items-center gap-2 min-w-0"
+                            >
+                              <Search className="w-4 h-4 text-zinc-400 ml-2 shrink-0 hidden sm:block" />
+                              <input
+                                type="text"
+                                value={manualText}
+                                onChange={(e) => setManualText(e.target.value)}
+                                placeholder={currentLang === 'en'
+                                  ? 'Type command (e.g. "2 kg sugar", "Ramesh 200 udhaar") or tap Voice…'
+                                  : `${uiLabels.speakTitle} — "${uiLabels.speakDesc}"`}
+                                className="flex-1 min-w-0 bg-transparent border-0 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none py-1.5 px-2 sm:px-0"
+                              />
+                              {manualText.trim() && (
+                                <button
+                                  type="submit"
+                                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-elevated hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 transition-colors shrink-0"
+                                >
+                                  Parse
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={handleConfirmHaan}
-                                disabled={!confirmationPending.items?.length}
-                                className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-40"
+                                onClick={startListening}
+                                aria-label="Toggle voice listening"
+                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                                  isListening
+                                    ? 'bg-red-600 text-white animate-pulse'
+                                    : 'border border-hairline bg-elevated text-zinc-700 dark:text-zinc-200 hover:border-brand-700/50 hover:text-brand-700 dark:hover:text-teal-300'
+                                }`}
                               >
-                                {uiLabels.haanBtn}
+                                {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                                <span>{isListening ? 'Listening…' : (currentLang === 'en' ? 'Voice' : 'बोलें')}</span>
                               </button>
-                              <button type="button" onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-hairline rounded-lg text-xs font-semibold text-slate-500 hover:bg-canvas">
-                                {uiLabels.nahiBtn}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                            </form>
 
-                      <div className="space-y-3">
-                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                          <TrendingUp className="w-4 h-4 text-brand-700 dark:text-teal-400" />
-                          {uiLabels.aiInsights}
-                        </h2>
-                        <div className="ui-surface divide-y divide-hairline overflow-hidden">
-                          {dynamicSuggestions.map(s => (
-                            <div key={s.id} className="p-3.5 relative flex items-center justify-between gap-3">
-                              <div className={`w-1 self-stretch rounded-full shrink-0 ${s.type === 'restock' ? 'bg-red-500' : s.type === 'expiry' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                              <div className="flex-1 min-w-0">
-                                <h4 className="text-sm font-bold mb-0.5">{s.title}</h4>
-                                <p className="text-xs text-slate-500">{s.desc}</p>
+                            <div className="hidden sm:block w-px h-6 bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('billing')}
+                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 transition-colors shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{uiLabels.billingTab || 'New Bill'}</span>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-500 dark:text-zinc-400">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span>Try:</span>
+                              {voiceHints.map(hint => (
+                                <button
+                                  key={hint}
+                                  type="button"
+                                  onClick={() => {
+                                    setTranscript(hint);
+                                    processVoiceInput(hint);
+                                  }}
+                                  className="hover:text-brand-700 dark:hover:text-teal-300 underline decoration-dotted underline-offset-4 transition-colors"
+                                >
+                                  {hint}
+                                </button>
+                              ))}
+                            </div>
+                            <span className="hidden md:inline text-[11px] text-zinc-400">
+                              Press <kbd className="font-mono px-1 py-0.5 rounded border border-hairline bg-elevated/60">Space</kbd> for voice · <kbd className="font-mono px-1 py-0.5 rounded border border-hairline bg-elevated/60">/</kbd> for POS
+                            </span>
+                          </div>
+
+                          {(isListening || transcript || interimTranscript || aiProcessing) && (
+                            <div aria-live="polite" className="ui-surface px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {aiProcessing ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-700 dark:text-teal-400 shrink-0" />
+                                ) : isListening ? (
+                                  <span className="w-2 h-2 rounded-full bg-red-500 animate-ping shrink-0" />
+                                ) : null}
+                                <span className="font-medium truncate text-zinc-800 dark:text-zinc-200">
+                                  {aiProcessing ? 'Processing command…' : (interimTranscript || transcript || 'Listening… speak clearly')}
+                                </span>
                               </div>
-                              {s.product && (
-                                <button type="button" onClick={() => handleRestockProduct(s.product, 20)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 shrink-0 numeral">
-                                  + Restock 20
+                              {!aiProcessing && (transcript || interimTranscript) && (
+                                <button
+                                  type="button"
+                                  onClick={() => { setTranscript(''); setInterimTranscript(''); }}
+                                  className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
+                                >
+                                  Clear
                                 </button>
                               )}
                             </div>
-                          ))}
+                          )}
                         </div>
-                      </div>
-                    </div>
-                  </div>
+
+                        {confirmationPending && (
+                          <div aria-live="polite" className="ui-surface p-5 border-2 border-brand-700/70 shadow-sm space-y-4 modal-enter">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                                {confirmationPending.intent === 'udhaar_add'
+                                  ? 'Confirm udhaar debit'
+                                  : confirmationPending.intent === 'udhaar_repayment'
+                                    ? 'Confirm udhaar payment'
+                                    : confirmationPending.intent === 'stock_addition'
+                                      ? 'Confirm stock addition'
+                                      : uiLabels.confirmTitle}
+                              </span>
+                              <span className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                                confirmationPending.intent === 'udhaar_add'
+                                  ? 'bg-red-500/12 text-red-600'
+                                  : confirmationPending.intent === 'udhaar_repayment'
+                                    ? 'bg-emerald-500/12 text-emerald-600'
+                                    : confirmationPending.intent === 'stock_addition'
+                                      ? 'bg-amber-500/12 text-amber-600'
+                                      : 'bg-brand-700/12 text-brand-700 dark:text-teal-300'
+                              }`}>
+                                {confirmationPending.intent === 'udhaar_add' ? 'Udhaar' : confirmationPending.intent === 'udhaar_repayment' ? 'Payment' : confirmationPending.intent === 'stock_addition' ? 'Restock' : 'Bill'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div className="space-y-2.5">
+                                <div className="flex justify-between items-center gap-2">
+                                  <span className="text-xs font-medium text-zinc-500">Customer</span>
+                                  <input
+                                    type="text"
+                                    value={confirmationPending.customerName || ''}
+                                    onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
+                                    className="ui-input !w-48 text-right font-semibold"
+                                  />
+                                </div>
+                                {(confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') && (
+                                  <div className="flex justify-between items-center gap-2">
+                                    <span className="text-xs font-medium text-zinc-500">Mobile no.</span>
+                                    <input
+                                      type="tel"
+                                      inputMode="tel"
+                                      placeholder="WhatsApp / Mobile"
+                                      value={confirmationPending.customerPhone || ''}
+                                      onChange={(e) => setConfirmationPending({ ...confirmationPending, customerPhone: e.target.value })}
+                                      className="ui-input !w-48 text-right font-semibold numeral"
+                                    />
+                                  </div>
+                                )}
+                                {confirmationPending.intent === 'billing' && (
+                                  <div className="grid grid-cols-3 gap-1.5 pt-1">
+                                    {[
+                                      { id: 'cash', label: 'Cash' },
+                                      { id: 'upi', label: 'UPI QR' },
+                                      { id: 'udhaar', label: 'Udhaar' }
+                                    ].map(pm => (
+                                      <button
+                                        key={pm.id}
+                                        type="button"
+                                        onClick={() => setConfirmationPending({ ...confirmationPending, paymentMode: pm.id })}
+                                        className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                          (confirmationPending.paymentMode || 'cash') === pm.id
+                                            ? 'bg-brand-700 text-white border-brand-700'
+                                            : 'border-hairline bg-elevated/60 text-zinc-600 dark:text-zinc-300'
+                                        }`}
+                                      >
+                                        {pm.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="space-y-2">
+                                {confirmationPending.items?.map((it, i) => (
+                                  <div key={i} className="flex items-center justify-between text-sm gap-2">
+                                    <span className="font-medium truncate">
+                                      {it.name} <span className="text-xs text-zinc-500 numeral">({it.qty} {it.unit || 'unit'})</span>
+                                    </span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
+                                        <div className="flex items-center gap-1">
+                                          <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Minus className="w-3.5 h-3.5" /></button>
+                                          <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
+                                        </div>
+                                      )}
+                                      <span className="font-bold numeral">₹{it.price}</span>
+                                    </div>
+                                  </div>
+                                ))}
+
+                                {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
+                                  <div className="p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-600 text-xs">
+                                    <p className="font-semibold">Unavailable / Insufficient stock: {confirmationPending.unavailableItems.join(', ')}</p>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="pt-3 border-t border-hairline flex items-center justify-between">
+                              <span className="font-bold text-lg numeral">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={handleConfirmHaan}
+                                  disabled={!confirmationPending.items?.length}
+                                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-40"
+                                >
+                                  {uiLabels.haanBtn}
+                                </button>
+                                <button type="button" onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-hairline rounded-lg text-xs font-semibold text-zinc-500 hover:bg-elevated">
+                                  {uiLabels.nahiBtn}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Balanced 2-Column Workspace */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                          <div className="lg:col-span-6 space-y-6">
+                            {/* Priority First-Screen Widget 1: Pending Storefront Orders */}
+                            <section className="space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  Storefront orders
+                                  {pendingHomeOrders.length > 0 && (
+                                    <span className="ml-2 text-xs font-medium text-amber-600 dark:text-amber-400 numeral">
+                                      ({pendingHomeOrders.length} pending)
+                                    </span>
+                                  )}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('orders')}
+                                  className="text-xs font-medium text-zinc-500 hover:text-brand-700 dark:hover:text-teal-400"
+                                >
+                                  View all
+                                </button>
+                              </div>
+
+                              <div className="ui-surface divide-y divide-hairline overflow-hidden">
+                                {pendingHomeOrders.length > 0 ? pendingHomeOrders.slice(0, 4).map(order => {
+                                  const orderItems = parseBillItems(order.items);
+                                  return (
+                                    <div key={order.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                          {order.customer_name || 'Customer'}
+                                          <span className="ml-2 text-xs font-normal text-zinc-400 numeral">#{order.id}</span>
+                                        </p>
+                                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate numeral">
+                                          {orderItems.length} {orderItems.length === 1 ? 'item' : 'items'} · ₹{order.total}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCompletePendingOrder(order)}
+                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 transition-colors shrink-0"
+                                      >
+                                        Deliver &amp; Bill
+                                      </button>
+                                    </div>
+                                  );
+                                }) : (
+                                  <div className="px-4 py-3.5 flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+                                    <span>No pending online storefront orders.</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCustomerOrderPreview(true)}
+                                      className="font-medium text-brand-700 dark:text-teal-400 hover:underline shrink-0"
+                                    >
+                                      Preview storefront
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </section>
+
+                            {/* Priority First-Screen Widget 2: Recent Bills & Top Khata */}
+                            <section className="space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {recentHomeBills.length > 0 ? 'Recent bills' : 'Active khata balances'}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab(recentHomeBills.length > 0 ? 'orders' : 'udhaar')}
+                                  className="text-xs font-medium text-zinc-500 hover:text-brand-700 dark:hover:text-teal-400"
+                                >
+                                  View ledger
+                                </button>
+                              </div>
+
+                              <div className="ui-surface divide-y divide-hairline overflow-hidden">
+                                {recentHomeBills.length > 0 ? recentHomeBills.map(b => (
+                                  <button
+                                    key={b.id}
+                                    type="button"
+                                    onClick={() => setPreviewBill(b)}
+                                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-elevated/50 transition-colors"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                        {b.customer_name || 'Walk-in Customer'}
+                                        <span className="ml-2 text-xs font-normal text-zinc-400 numeral">#{b.id}</span>
+                                      </p>
+                                      <p className="text-xs text-zinc-500 dark:text-zinc-400 capitalize">
+                                        {b.payment_mode || 'cash'}{b.is_return ? ' · Return' : ''}
+                                      </p>
+                                    </div>
+                                    <span className={`text-sm font-semibold numeral shrink-0 ${b.is_return ? 'text-red-600' : 'text-zinc-900 dark:text-zinc-100'}`}>
+                                      {b.is_return ? `-₹${b.total}` : `₹${b.total}`}
+                                    </span>
+                                  </button>
+                                )) : overdueHomeCustomers.length > 0 ? overdueHomeCustomers.map(c => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() => setActiveTab('udhaar')}
+                                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-elevated/50 transition-colors"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{c.name}</p>
+                                      <p className="text-xs text-zinc-500 dark:text-zinc-400 numeral">{c.phone || 'No phone on file'}</p>
+                                    </div>
+                                    <span className="text-sm font-semibold text-red-600 dark:text-red-400 numeral shrink-0">
+                                      ₹{c.balance}
+                                    </span>
+                                  </button>
+                                )) : (
+                                  <div className="px-4 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
+                                    No bills created yet. Tap New Bill or use the command bar above.
+                                  </div>
+                                )}
+                              </div>
+                            </section>
+                          </div>
+
+                          <div className="lg:col-span-6 space-y-6">
+                            {/* Clean Action Needed / Low Stock List */}
+                            <section className="space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {uiLabels.aiInsights}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setStockInitialFilter('Low Stock');
+                                    setActiveTab('stock');
+                                  }}
+                                  className="text-xs font-medium text-zinc-500 hover:text-brand-700 dark:hover:text-teal-400"
+                                >
+                                  Manage stock
+                                </button>
+                              </div>
+
+                              <div className="ui-surface divide-y divide-hairline overflow-hidden">
+                                {dynamicSuggestions.map(s => (
+                                  <div key={s.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <span className={`w-2 h-2 rounded-full shrink-0 ${
+                                        s.type === 'restock' ? 'bg-amber-500' : s.type === 'expiry' ? 'bg-red-500' : 'bg-emerald-500'
+                                      }`} />
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{s.title}</p>
+                                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{s.desc}</p>
+                                      </div>
+                                    </div>
+                                    {s.product && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRestockProduct(s.product, 20)}
+                                        className="px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/70 hover:border-brand-700/50 hover:text-brand-700 dark:hover:text-teal-300 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors shrink-0 numeral"
+                                      >
+                                        Restock +20
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
+
+                            <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
 

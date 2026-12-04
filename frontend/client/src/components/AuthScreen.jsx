@@ -447,6 +447,19 @@ export default function AuthScreen({
                       />
                       <span>{t.rememberLabel}</span>
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginInput?.({ identifier: '9876543210', password: 'password123' });
+                        setAuthError?.('');
+                      }}
+                      title="Fill demo credentials"
+                      className={`text-[10px] tracking-tight leading-none opacity-65 hover:opacity-100 transition-opacity ${
+                        darkAuth ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-600'
+                      }`}
+                    >
+                      Demo: <span className="numeral">9876543210</span> · password123
+                    </button>
                   </div>
                 ) : (
                   <p className="text-[11px] text-zinc-400 text-center">{t.phoneHint}</p>
