@@ -119,7 +119,7 @@ export const TRANSLATIONS = {
     ...EXTRA_EN,
     title: "Chhotu",
     subtitle: "Retail Counter • #01",
-    speakTitle: "Command & Voice",
+    speakTitle: "Tap Mic & Speak",
     speakDesc: "2 kg sugar, or Ramesh 200 udhaar",
     todaySales: "Today's Sales",
     totalUdhaar: "Total Udhaar",

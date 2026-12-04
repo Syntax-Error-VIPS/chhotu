@@ -2286,233 +2286,148 @@ export default function App() {
                           </button>
                         </div>
 
-                        {/* Compact Inline Command & Voice Bar */}
-                        <div className="space-y-2.5">
-                          <div className="ui-surface p-2 flex flex-col sm:flex-row sm:items-center gap-2">
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                if (!manualText.trim()) return;
-                                setTranscript(manualText);
-                                processVoiceInput(manualText);
-                                setManualText('');
-                              }}
-                              className="flex-1 flex items-center gap-2 min-w-0"
-                            >
-                              <Search className="w-4 h-4 text-zinc-400 ml-2 shrink-0 hidden sm:block" />
-                              <input
-                                type="text"
-                                value={manualText}
-                                onChange={(e) => setManualText(e.target.value)}
-                                placeholder={currentLang === 'en'
-                                  ? 'Type command (e.g. "2 kg sugar", "Ramesh 200 udhaar") or tap Voice…'
-                                  : `${uiLabels.speakTitle} — "${uiLabels.speakDesc}"`}
-                                className="flex-1 min-w-0 bg-transparent border-0 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none py-1.5 px-2 sm:px-0"
-                              />
-                              {manualText.trim() && (
-                                <button
-                                  type="submit"
-                                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-elevated hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 transition-colors shrink-0"
-                                >
-                                  Parse
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={startListening}
-                                aria-label="Toggle voice listening"
-                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
-                                  isListening
-                                    ? 'bg-red-600 text-white animate-pulse'
-                                    : 'border border-hairline bg-elevated text-zinc-700 dark:text-zinc-200 hover:border-brand-700/50 hover:text-brand-700 dark:hover:text-teal-300'
-                                }`}
-                              >
-                                {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                                <span>{isListening ? 'Listening…' : (currentLang === 'en' ? 'Voice' : 'बोलें')}</span>
-                              </button>
-                            </form>
-
-                            <div className="hidden sm:block w-px h-6 bg-zinc-200 dark:bg-zinc-800 shrink-0" />
-
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab('billing')}
-                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 transition-colors shrink-0"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>{uiLabels.billingTab || 'New Bill'}</span>
-                            </button>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-500 dark:text-zinc-400">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                              <span>Try:</span>
-                              {voiceHints.map(hint => (
-                                <button
-                                  key={hint}
-                                  type="button"
-                                  onClick={() => {
-                                    setTranscript(hint);
-                                    processVoiceInput(hint);
-                                  }}
-                                  className="hover:text-brand-700 dark:hover:text-teal-300 underline decoration-dotted underline-offset-4 transition-colors"
-                                >
-                                  {hint}
-                                </button>
-                              ))}
-                            </div>
-                            <span className="hidden md:inline text-[11px] text-zinc-400">
-                              Press <kbd className="font-mono px-1 py-0.5 rounded border border-hairline bg-elevated/60">Space</kbd> for voice · <kbd className="font-mono px-1 py-0.5 rounded border border-hairline bg-elevated/60">/</kbd> for POS
-                            </span>
-                          </div>
-
-                          {(isListening || transcript || interimTranscript || aiProcessing) && (
-                            <div aria-live="polite" className="ui-surface px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-                              <div className="flex items-center gap-2 min-w-0">
-                                {aiProcessing ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-700 dark:text-teal-400 shrink-0" />
-                                ) : isListening ? (
-                                  <span className="w-2 h-2 rounded-full bg-red-500 animate-ping shrink-0" />
-                                ) : null}
-                                <span className="font-medium truncate text-zinc-800 dark:text-zinc-200">
-                                  {aiProcessing ? 'Processing command…' : (interimTranscript || transcript || 'Listening… speak clearly')}
-                                </span>
-                              </div>
-                              {!aiProcessing && (transcript || interimTranscript) && (
-                                <button
-                                  type="button"
-                                  onClick={() => { setTranscript(''); setInterimTranscript(''); }}
-                                  className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
-                                >
-                                  Clear
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {confirmationPending && (
-                          <div aria-live="polite" className="ui-surface p-5 border-2 border-brand-700/70 shadow-sm space-y-4 modal-enter">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                                {confirmationPending.intent === 'udhaar_add'
-                                  ? 'Confirm udhaar debit'
-                                  : confirmationPending.intent === 'udhaar_repayment'
-                                    ? 'Confirm udhaar payment'
-                                    : confirmationPending.intent === 'stock_addition'
-                                      ? 'Confirm stock addition'
-                                      : uiLabels.confirmTitle}
-                              </span>
-                              <span className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                                confirmationPending.intent === 'udhaar_add'
-                                  ? 'bg-red-500/12 text-red-600'
-                                  : confirmationPending.intent === 'udhaar_repayment'
-                                    ? 'bg-emerald-500/12 text-emerald-600'
-                                    : confirmationPending.intent === 'stock_addition'
-                                      ? 'bg-amber-500/12 text-amber-600'
-                                      : 'bg-brand-700/12 text-brand-700 dark:text-teal-300'
-                              }`}>
-                                {confirmationPending.intent === 'udhaar_add' ? 'Udhaar' : confirmationPending.intent === 'udhaar_repayment' ? 'Payment' : confirmationPending.intent === 'stock_addition' ? 'Restock' : 'Bill'}
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              <div className="space-y-2.5">
-                                <div className="flex justify-between items-center gap-2">
-                                  <span className="text-xs font-medium text-zinc-500">Customer</span>
-                                  <input
-                                    type="text"
-                                    value={confirmationPending.customerName || ''}
-                                    onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
-                                    className="ui-input !w-48 text-right font-semibold"
-                                  />
+                        {/* Balanced 2-Column Voice-First Workspace */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                          <div className="lg:col-span-6 space-y-6">
+                            {/* HERO: Voice-First Billing & Khata Console (Primary USP) */}
+                            <section className="ui-surface overflow-hidden">
+                              <div className="px-4 py-2.5 border-b border-hairline bg-elevated/40 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${isListening ? 'bg-red-500 animate-ping' : 'bg-emerald-500'}`} />
+                                  <span>{isListening ? 'Listening now · tap Stop when done' : 'Voice Counter · Hindi & English'}</span>
                                 </div>
-                                {(confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') && (
-                                  <div className="flex justify-between items-center gap-2">
-                                    <span className="text-xs font-medium text-zinc-500">Mobile no.</span>
-                                    <input
-                                      type="tel"
-                                      inputMode="tel"
-                                      placeholder="WhatsApp / Mobile"
-                                      value={confirmationPending.customerPhone || ''}
-                                      onChange={(e) => setConfirmationPending({ ...confirmationPending, customerPhone: e.target.value })}
-                                      className="ui-input !w-48 text-right font-semibold numeral"
-                                    />
-                                  </div>
-                                )}
-                                {confirmationPending.intent === 'billing' && (
-                                  <div className="grid grid-cols-3 gap-1.5 pt-1">
-                                    {[
-                                      { id: 'cash', label: 'Cash' },
-                                      { id: 'upi', label: 'UPI QR' },
-                                      { id: 'udhaar', label: 'Udhaar' }
-                                    ].map(pm => (
-                                      <button
-                                        key={pm.id}
-                                        type="button"
-                                        onClick={() => setConfirmationPending({ ...confirmationPending, paymentMode: pm.id })}
-                                        className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                                          (confirmationPending.paymentMode || 'cash') === pm.id
-                                            ? 'bg-brand-700 text-white border-brand-700'
-                                            : 'border-hairline bg-elevated/60 text-zinc-600 dark:text-zinc-300'
-                                        }`}
-                                      >
-                                        {pm.label}
-                                      </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('billing')}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-teal-400 hover:underline shrink-0"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>{uiLabels.billingTab || 'New Bill'}</span>
+                                </button>
+                              </div>
+
+                              <div className="px-6 py-8 sm:py-9 flex flex-col items-center text-center space-y-5">
+                                <div className={`p-3 rounded-full transition-all duration-300 ${
+                                  isListening
+                                    ? 'bg-red-500/15 ring-4 ring-red-500/25'
+                                    : 'bg-brand-700/10 ring-1 ring-brand-700/20 hover:bg-brand-700/15'
+                                }`}>
+                                  <button
+                                    type="button"
+                                    onClick={startListening}
+                                    aria-label="Toggle voice listening"
+                                    className={`w-28 h-28 rounded-full flex flex-col items-center justify-center gap-1 transition-all duration-200 relative shadow-lg ${
+                                      isListening
+                                        ? 'bg-red-600 text-white shadow-red-600/30 scale-105'
+                                        : 'bg-brand-700 text-white shadow-brand-700/25 hover:bg-brand-800 hover:scale-[1.03] active:scale-95'
+                                    }`}
+                                  >
+                                    {isListening ? (
+                                      <>
+                                        <MicOff className="w-10 h-10" />
+                                        <span className="text-[11px] font-semibold tracking-wide uppercase">Stop</span>
+                                        <span className="absolute inset-0 rounded-full border-2 border-red-400 animate-ping opacity-35" />
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Mic className="w-11 h-11" strokeWidth={2} />
+                                        <span className="text-[11px] font-semibold tracking-wide">
+                                          {currentLang === 'en' ? 'Tap to Speak' : 'बोलें'}
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+
+                                {isListening && (
+                                  <div className="flex items-center gap-1.5 h-4">
+                                    {[0, 0.15, 0.3, 0.15, 0].map((delay, idx) => (
+                                      <span key={idx} className="w-1 h-4 bg-red-500 rounded-full voice-bar" style={{ animationDelay: `${delay}s` }} />
                                     ))}
                                   </div>
                                 )}
-                              </div>
 
-                              <div className="space-y-2">
-                                {confirmationPending.items?.map((it, i) => (
-                                  <div key={i} className="flex items-center justify-between text-sm gap-2">
-                                    <span className="font-medium truncate">
-                                      {it.name} <span className="text-xs text-zinc-500 numeral">({it.qty} {it.unit || 'unit'})</span>
-                                    </span>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
-                                        <div className="flex items-center gap-1">
-                                          <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Minus className="w-3.5 h-3.5" /></button>
-                                          <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
-                                        </div>
+                                <div className="space-y-1.5 max-w-md">
+                                  <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                                    {uiLabels.speakTitle}
+                                  </h3>
+                                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                                    Try:{' '}
+                                    {voiceHints.map((hint, idx) => (
+                                      <React.Fragment key={hint}>
+                                        {idx > 0 && <span className="mx-1.5 text-zinc-300 dark:text-zinc-700">·</span>}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setTranscript(hint);
+                                            processVoiceInput(hint);
+                                          }}
+                                          className="hover:text-brand-700 dark:hover:text-teal-300 underline decoration-dotted underline-offset-4 transition-colors"
+                                        >
+                                          &ldquo;{hint}&rdquo;
+                                        </button>
+                                      </React.Fragment>
+                                    ))}
+                                  </p>
+                                </div>
+
+                                {(transcript || interimTranscript || aiProcessing) && (
+                                  <div aria-live="polite" className="w-full px-3.5 py-2.5 rounded-lg border border-hairline bg-elevated/60 flex items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {aiProcessing && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-700 dark:text-teal-400 shrink-0" />
                                       )}
-                                      <span className="font-bold numeral">₹{it.price}</span>
+                                      <span className="font-medium truncate text-zinc-800 dark:text-zinc-200">
+                                        {aiProcessing ? 'Processing command…' : (interimTranscript || transcript)}
+                                      </span>
                                     </div>
-                                  </div>
-                                ))}
-
-                                {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
-                                  <div className="p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-600 text-xs">
-                                    <p className="font-semibold">Unavailable / Insufficient stock: {confirmationPending.unavailableItems.join(', ')}</p>
+                                    {!aiProcessing && (
+                                      <button
+                                        type="button"
+                                        onClick={() => { setTranscript(''); setInterimTranscript(''); }}
+                                        className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
+                                      >
+                                        Clear
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
-                            </div>
 
-                            <div className="pt-3 border-t border-hairline flex items-center justify-between">
-                              <span className="font-bold text-lg numeral">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
-                              <div className="flex gap-2">
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!manualText.trim()) return;
+                                  setTranscript(manualText);
+                                  processVoiceInput(manualText);
+                                  setManualText('');
+                                }}
+                                className="border-t border-hairline bg-elevated/35 px-3.5 py-2.5 flex items-center gap-2"
+                              >
+                                <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                <input
+                                  type="text"
+                                  value={manualText}
+                                  onChange={(e) => setManualText(e.target.value)}
+                                  placeholder={currentLang === 'en'
+                                    ? 'Or type bill / udhaar command (e.g. "2 kg sugar")…'
+                                    : `या लिखकर आदेश दें — "${uiLabels.speakDesc}"`}
+                                  className="flex-1 min-w-0 bg-transparent border-0 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none py-1"
+                                />
+                                <span className="hidden xl:inline text-[11px] text-zinc-400 shrink-0">
+                                  <kbd className="font-mono px-1 py-0.5 rounded border border-hairline bg-surface">Space</kbd>
+                                </span>
                                 <button
-                                  type="button"
-                                  onClick={handleConfirmHaan}
-                                  disabled={!confirmationPending.items?.length}
-                                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-40"
+                                  type="submit"
+                                  disabled={!manualText.trim()}
+                                  className="px-3 py-1.5 rounded-lg border border-hairline bg-surface hover:border-brand-700/50 text-xs font-semibold text-zinc-700 dark:text-zinc-200 disabled:opacity-45 transition-colors shrink-0"
                                 >
-                                  {uiLabels.haanBtn}
+                                  Parse
                                 </button>
-                                <button type="button" onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-hairline rounded-lg text-xs font-semibold text-zinc-500 hover:bg-elevated">
-                                  {uiLabels.nahiBtn}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        )}
+                              </form>
+                            </section>
 
-                        {/* Balanced 2-Column Workspace */}
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                          <div className="lg:col-span-6 space-y-6">
-                            {/* Priority First-Screen Widget 1: Pending Storefront Orders */}
+                            {/* Priority First-Screen Widget: Pending Storefront Orders */}
                             <section className="space-y-2.5">
                               <div className="flex items-center justify-between">
                                 <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -2569,8 +2484,173 @@ export default function App() {
                                 )}
                               </div>
                             </section>
+                          </div>
 
-                            {/* Priority First-Screen Widget 2: Recent Bills & Top Khata */}
+                          <div className="lg:col-span-6 space-y-6">
+                            {confirmationPending && (
+                              <div aria-live="polite" className="ui-surface p-5 border-2 border-brand-700/70 shadow-sm space-y-4 modal-enter">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                                    {confirmationPending.intent === 'udhaar_add'
+                                      ? 'Confirm udhaar debit'
+                                      : confirmationPending.intent === 'udhaar_repayment'
+                                        ? 'Confirm udhaar payment'
+                                        : confirmationPending.intent === 'stock_addition'
+                                          ? 'Confirm stock addition'
+                                          : uiLabels.confirmTitle}
+                                  </span>
+                                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                                    confirmationPending.intent === 'udhaar_add'
+                                      ? 'bg-red-500/12 text-red-600'
+                                      : confirmationPending.intent === 'udhaar_repayment'
+                                        ? 'bg-emerald-500/12 text-emerald-600'
+                                        : confirmationPending.intent === 'stock_addition'
+                                          ? 'bg-amber-500/12 text-amber-600'
+                                          : 'bg-brand-700/12 text-brand-700 dark:text-teal-300'
+                                  }`}>
+                                    {confirmationPending.intent === 'udhaar_add' ? 'Udhaar' : confirmationPending.intent === 'udhaar_repayment' ? 'Payment' : confirmationPending.intent === 'stock_addition' ? 'Restock' : 'Bill'}
+                                  </span>
+                                </div>
+
+                                <div className="space-y-3">
+                                  <div className="space-y-2 pb-2 border-b border-hairline">
+                                    <div className="flex justify-between items-center gap-2">
+                                      <span className="text-xs font-medium text-zinc-500">Customer</span>
+                                      <input
+                                        type="text"
+                                        value={confirmationPending.customerName || ''}
+                                        onChange={(e) => setConfirmationPending({ ...confirmationPending, customerName: e.target.value })}
+                                        className="ui-input !w-44 text-right font-semibold"
+                                      />
+                                    </div>
+                                    {(confirmationPending.intent === 'billing' || confirmationPending.intent === 'udhaar_add') && (
+                                      <div className="flex justify-between items-center gap-2">
+                                        <span className="text-xs font-medium text-zinc-500">Mobile no.</span>
+                                        <input
+                                          type="tel"
+                                          inputMode="tel"
+                                          placeholder="WhatsApp / Mobile"
+                                          value={confirmationPending.customerPhone || ''}
+                                          onChange={(e) => setConfirmationPending({ ...confirmationPending, customerPhone: e.target.value })}
+                                          className="ui-input !w-44 text-right font-semibold numeral"
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {confirmationPending.items?.map((it, i) => (
+                                    <div key={i} className="flex items-center justify-between text-sm gap-2">
+                                      <span className="font-medium truncate">
+                                        {it.name} <span className="text-xs text-zinc-500 numeral">({it.qty} {it.unit || 'unit'})</span>
+                                      </span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        {confirmationPending.intent !== 'udhaar_repayment' && it.unit !== 'entry' && (
+                                          <div className="flex items-center gap-1">
+                                            <button type="button" onClick={() => adjustPendingItemQty(i, -1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Minus className="w-3.5 h-3.5" /></button>
+                                            <button type="button" onClick={() => adjustPendingItemQty(i, 1)} className="w-7 h-7 rounded-md border border-hairline bg-elevated flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
+                                          </div>
+                                        )}
+                                        <span className="font-bold numeral">₹{it.price}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+
+                                  {Array.isArray(confirmationPending.unavailableItems) && confirmationPending.unavailableItems.length > 0 && (
+                                    <div className="p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-600 text-xs">
+                                      <p className="font-semibold">Unavailable / Insufficient stock: {confirmationPending.unavailableItems.join(', ')}</p>
+                                    </div>
+                                  )}
+
+                                  {confirmationPending.intent === 'billing' && (
+                                    <div className="grid grid-cols-3 gap-1.5 pt-1">
+                                      {[
+                                        { id: 'cash', label: 'Cash' },
+                                        { id: 'upi', label: 'UPI QR' },
+                                        { id: 'udhaar', label: 'Udhaar' }
+                                      ].map(pm => (
+                                        <button
+                                          key={pm.id}
+                                          type="button"
+                                          onClick={() => setConfirmationPending({ ...confirmationPending, paymentMode: pm.id })}
+                                          className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                            (confirmationPending.paymentMode || 'cash') === pm.id
+                                              ? 'bg-brand-700 text-white border-brand-700'
+                                              : 'border-hairline bg-elevated/60 text-zinc-600 dark:text-zinc-300'
+                                          }`}
+                                        >
+                                          {pm.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="pt-3 border-t border-hairline flex items-center justify-between">
+                                  <span className="font-bold text-lg numeral">₹{confirmationPending.totalAmount || confirmationPending.total || 0}</span>
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={handleConfirmHaan}
+                                      disabled={!confirmationPending.items?.length}
+                                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-40"
+                                    >
+                                      {uiLabels.haanBtn}
+                                    </button>
+                                    <button type="button" onClick={() => setConfirmationPending(null)} className="px-4 py-2 border border-hairline rounded-lg text-xs font-semibold text-zinc-500 hover:bg-elevated">
+                                      {uiLabels.nahiBtn}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Clean Action Needed / Low Stock List */}
+                            <section className="space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {uiLabels.aiInsights}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setStockInitialFilter('Low Stock');
+                                    setActiveTab('stock');
+                                  }}
+                                  className="text-xs font-medium text-zinc-500 hover:text-brand-700 dark:hover:text-teal-400"
+                                >
+                                  Manage stock
+                                </button>
+                              </div>
+
+                              <div className="ui-surface divide-y divide-hairline overflow-hidden">
+                                {dynamicSuggestions.map(s => (
+                                  <div key={s.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <span className={`w-2 h-2 rounded-full shrink-0 ${
+                                        s.type === 'restock' ? 'bg-amber-500' : s.type === 'expiry' ? 'bg-red-500' : 'bg-emerald-500'
+                                      }`} />
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{s.title}</p>
+                                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{s.desc}</p>
+                                      </div>
+                                    </div>
+                                    {s.product && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRestockProduct(s.product, 20)}
+                                        className="px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/70 hover:border-brand-700/50 hover:text-brand-700 dark:hover:text-teal-300 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors shrink-0 numeral"
+                                      >
+                                        Restock +20
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
+
+                            <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
+
+                            {/* Recent Bills / Active Khata Balances */}
                             <section className="space-y-2.5">
                               <div className="flex items-center justify-between">
                                 <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -2623,59 +2703,11 @@ export default function App() {
                                   </button>
                                 )) : (
                                   <div className="px-4 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
-                                    No bills created yet. Tap New Bill or use the command bar above.
+                                    No bills recorded yet. Tap the mic above to speak your first bill.
                                   </div>
                                 )}
                               </div>
                             </section>
-                          </div>
-
-                          <div className="lg:col-span-6 space-y-6">
-                            {/* Clean Action Needed / Low Stock List */}
-                            <section className="space-y-2.5">
-                              <div className="flex items-center justify-between">
-                                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                                  {uiLabels.aiInsights}
-                                </h3>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setStockInitialFilter('Low Stock');
-                                    setActiveTab('stock');
-                                  }}
-                                  className="text-xs font-medium text-zinc-500 hover:text-brand-700 dark:hover:text-teal-400"
-                                >
-                                  Manage stock
-                                </button>
-                              </div>
-
-                              <div className="ui-surface divide-y divide-hairline overflow-hidden">
-                                {dynamicSuggestions.map(s => (
-                                  <div key={s.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <span className={`w-2 h-2 rounded-full shrink-0 ${
-                                        s.type === 'restock' ? 'bg-amber-500' : s.type === 'expiry' ? 'bg-red-500' : 'bg-emerald-500'
-                                      }`} />
-                                      <div className="min-w-0">
-                                        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{s.title}</p>
-                                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{s.desc}</p>
-                                      </div>
-                                    </div>
-                                    {s.product && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRestockProduct(s.product, 20)}
-                                        className="px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated/70 hover:border-brand-700/50 hover:text-brand-700 dark:hover:text-teal-300 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors shrink-0 numeral"
-                                      >
-                                        Restock +20
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </section>
-
-                            <SalesAnalyticsChart bills={bills} isDarkMode={isDarkMode} />
                           </div>
                         </div>
                       </>
